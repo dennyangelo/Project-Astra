@@ -348,19 +348,28 @@ function emptyFc(): GeoJSON.FeatureCollection { return { type: 'FeatureCollectio
 async function startMap(): Promise<void> {
   let style: StyleSpecification;
   try {
-    style = restyle(await (await fetch(prefs.styleUrl)).json());
+    // the server's style (kept on disk by DriveTileCache), and the copy shipped with the app when
+    // there has never been a connection yet
+    let raw: StyleSpecification;
+    try { raw = await (await fetch(prefs.styleUrl)).json(); } catch { raw = await localJson('style-dark.json'); }
+    style = restyle(raw);
   } catch (e) {
     log('style failed: ' + e);
     style = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] };
   }
   polyfillWorker();
+  // start where the car was last seen: the first tiles asked are the ones it needs (from disk),
+  // not a city it is not in and then a jump
+  const last = lastSeen();
   map = new maplibregl.Map({
     container: 'map',
     style,
-    center: [4.9, 52.37],
-    zoom: 16,
+    center: last ? [last[0], last[1]] : [4.9, 52.37],
+    zoom: last ? prefs.zoomSlow : 16,
     pitch: prefs.pitch,
-    bearing: 0,
+    bearing: last ? last[2] : 0,
+    maxTileCacheSize: 600,
+    refreshExpiredTiles: false,
     pixelRatio: pixelRatio(),
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
     attributionControl: false,
@@ -647,6 +656,32 @@ function prefetchRoute(line: LngLat[]): void {
 }
 
 let lastPrefetchTile = '';
+
+/** A file next to the page (file:// has no fetch, XHR reads it). */
+function localJson<T>(path: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', path);
+    x.onload = () => { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(e); } };
+    x.onerror = () => reject(new Error('cannot read ' + path));
+    x.send();
+  });
+}
+
+let seenAt = 0;
+/** The car's last place and heading, kept every half minute for the next start. */
+function rememberSeen(p: LngLat, h: number | null): void {
+  const now = Date.now();
+  if (now - seenAt < 30_000) return;
+  seenAt = now;
+  try { localStorage.setItem('astra.lastSeen', JSON.stringify([p[0], p[1], h ?? 0])); } catch { /* private mode */ }
+}
+function lastSeen(): [number, number, number] | null {
+  try {
+    const v = JSON.parse(localStorage.getItem('astra.lastSeen') || 'null');
+    return Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number') ? v as [number, number, number] : null;
+  } catch { return null; }
+}
 
 /**
  * Without a route: the car onto the road it is on. The roads drawn around the car (the map's own
@@ -1278,6 +1313,7 @@ const AstraDrive = {
       if (r) { p = r.p; if (speed > 2.0) h = r.bearing; }
     }
     car.pushFix(p, h, speed);
+    rememberSeen(p, h);
   },
   /** Astra's route: a polyline (precision 6) and OSRM-style steps (lanes in intersections). */
   route(polyline6: string, stepsJson: string) { setRoute(decodePolyline(polyline6, 6), JSON.parse(stepsJson || '[]')); },

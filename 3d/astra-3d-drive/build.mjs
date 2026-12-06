@@ -37,6 +37,8 @@ await build({
   banner: { js: `self.__ASTRA_POLY=${JSON.stringify(POLYFILLS)};(0,eval)(self.__ASTRA_POLY);` },
 });
 copyFileSync(join(here, 'drive.html'), join(here, 'dist/drive.html'));
+// the map style as it was when built: the first start without any connection still has a map style
+copyFileSync(join(here, 'style-dark.json'), join(here, 'dist/style-dark.json'));
 copyFileSync(join(here, 'node_modules/maplibre-gl/dist/maplibre-gl.css'), join(here, 'dist/maplibre-gl.css'));
 // the scenes' stage (door, belt, PDC, showcase: 3d/astra-3d-stage/src/stage.ts) with the same
 // target and polyfills, straight into Astra's assets next to stage.html
