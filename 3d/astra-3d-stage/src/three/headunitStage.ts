@@ -46,7 +46,7 @@ export interface HeadunitStageRig {
   dispose: () => void;
 }
 
-const ARROW_VERTEX_SHADER = `
+export const ARROW_VERTEX_SHADER = `
   varying vec2 vUv;
   void main() {
     vUv = uv;
@@ -59,7 +59,7 @@ const ARROW_VERTEX_SHADER = `
  * Replaces the busy circular gauge ring with a clean automotive forward chevron pointer
  * pointing directly toward +Z (front of the Astra J), matching the user's reference glow tint.
  */
-const ARROW_FRAGMENT_SHADER = `
+export const ARROW_FRAGMENT_SHADER = `
   uniform float uVisibility;
   uniform float uEnergy;
   uniform float uPulseRing;

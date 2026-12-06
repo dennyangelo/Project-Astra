@@ -383,6 +383,14 @@ async function startMap(): Promise<void> {
     if (params.get('theme')) prefs.mapTheme = params.get('theme')!;
     if (params.get('mapmusic')) prefs.mapMusic = Number(params.get('mapmusic'));
     addOwnLayers();
+    // the distance fades into black with a faint Astra-red horizon: no hard edge where the map
+    // ends, and the far, coarser tiles melt away instead of showing their seams
+    try {
+      (map as any).setSky({
+        'sky-color': '#000000', 'horizon-color': '#1a0504', 'fog-color': '#000000',
+        'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.75, 'fog-ground-blend': 0.55, 'atmosphere-blend': 0,
+      });
+    } catch (e) { log('sky: ' + e); }
     if (params.get('debug') === '1') {
       map.setLayoutProperty('astra-buildings', 'visibility', 'none');
       prefs.pitch = Number(params.get('pitch') ?? 45); prefs.zoomSlow = prefs.zoomFast = Number(params.get('zoom') ?? 20);
@@ -393,8 +401,26 @@ async function startMap(): Promise<void> {
     if (params.get('sim') === '1') startSim();
     if (params.get('mapmusic')) setInterval(() => { car.inputs.musicBeat = Math.random() < 0.3 ? 0.9 : 0.1; }, 230);
   });
-  // a finger on the map frees the camera; the "recentre" pill brings it back
-  map.on('dragstart', () => setView('free'));
+  // one finger on the map frees the camera (the "recentre" pill brings it back); two fingers,
+  // the wheel or the + and - buttons zoom while the camera keeps following
+  map.on('dragstart', (e: any) => {
+    const t = e.originalEvent?.touches;
+    if (view === 'follow' && t && t.length >= 2) return;
+    setView('free');
+  });
+  map.on('zoomstart', (e: any) => { if (e.originalEvent && view === 'follow') pinching = true; });
+  map.on('zoomend', () => {
+    if (!pinching) return;
+    pinching = false;
+    setZoomBias(map.getZoom() - baseZoomTarget());
+    camZoom = map.getZoom(); camBearing = map.getBearing(); camPitch = map.getPitch();
+  });
+  const step = (d: number) => () => {
+    if (view === 'follow') setZoomBias(zoomBias + d);
+    else void easeCam({ zoom: map.getZoom() + d, duration: 350 });
+  };
+  document.getElementById('zoomIn')!.addEventListener('click', step(1));
+  document.getElementById('zoomOut')!.addEventListener('click', step(-1));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -512,14 +538,30 @@ let frameKind: 'full' | 'minimap' = 'full';
 /** The car's place on screen: 0.5 = in the lower third (full), 0 = in the middle (the circle). */
 let padFrac = 0.5;
 
+/** The driver's own zoom on top of the speed zoom (pinch, wheel, + and -), kept between drives. */
+let zoomBias = Number(localStorage.getItem('astra.zoomBias') ?? 0) || 0;
+/** Two fingers (or the wheel) are zooming: the follow camera leaves the zoom to them meanwhile. */
+let pinching = false;
+const ZOOM_BIAS_MIN = -8, ZOOM_BIAS_MAX = 1.2;
+
+function setZoomBias(b: number): void {
+  zoomBias = Math.max(ZOOM_BIAS_MIN, Math.min(ZOOM_BIAS_MAX, b));
+  try { localStorage.setItem('astra.zoomBias', zoomBias.toFixed(2)); } catch { /* private mode */ }
+}
+
+/** The zoom the speed asks for, before the driver's own. */
+function baseZoomTarget(): number {
+  const v = car.speed;
+  return stopped ? prefs.zoomSlow + 0.5 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast);
+}
+
 function followCamera(dt: number): void {
-  if (!car.pos) return;
+  if (!car.pos || pinching) return;
   const v = car.speed;
   const mini = frameKind === 'minimap';
   // the circle looks down from higher up, like a game's minimap: the car in the middle, the
   // streets around it; same smoothing, so going from one to the other is a camera move
-  const zoomTarget = mini ? 17.7 - Math.min(1, v / 30) * 0.6
-    : stopped ? prefs.zoomSlow + 0.5 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast);
+  const zoomTarget = mini ? 17.7 - Math.min(1, v / 30) * 0.6 : baseZoomTarget() + zoomBias;
   const pitchTarget = mini ? 38 : stopped ? prefs.pitch - 6 : prefs.pitch;
   padFrac += ((mini ? 0 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.6));
   camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
@@ -544,7 +586,7 @@ function setView(next: View): void {
     // glide back behind the car, then the follow loop takes over
     flying = true;
     void easeCam({
-      center: offset(car.pos, car.heading, 6), zoom: prefs.zoomSlow, bearing: car.heading, pitch: prefs.pitch,
+      center: offset(car.pos, car.heading, 6), zoom: prefs.zoomSlow + zoomBias, bearing: car.heading, pitch: prefs.pitch,
       duration: prefs.transitionMs,
     }).then(() => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
   }
@@ -733,6 +775,8 @@ function setRoute(line: LngLat[], osrmSteps: any[]): void {
   (window as any).__routeLine = line; // DevTools / emulator drive tests
   route = new RouteLine(line);
   alongM = 0;
+  car.arrows.setRoute(line);
+  car.pulse();
   let cum = 0;
   steps = [];
   for (const s of osrmSteps ?? []) {
@@ -816,6 +860,7 @@ function arrive(): void {
 /** Ends the route without a word (stopped, or Astra cleared it); the destination goes with it. */
 function endRoute(): void {
   route = null;
+  car.arrows.setRoute(null);
   steps = [];
   for (const l of lamps) car.remove(l.obj);
   lamps = [];

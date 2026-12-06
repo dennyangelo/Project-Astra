@@ -9,6 +9,8 @@ import type { AstraStationRig } from '../../astra-3d-stage/src/three/buildAstraS
 import { createAstraStageEngine, addStudioLights, AstraStageEngine, CameraPose } from '../../astra-3d-stage/src/stageCore';
 import { LngLat, angleDiff, offset } from './geo';
 import { buildNavBatch, NavBatch } from './navBatch';
+import { ARROW_VERTEX_SHADER, ARROW_FRAGMENT_SHADER } from '../../astra-3d-stage/src/three/headunitStage';
+import { RouteArrows } from './routeArrows';
 
 /** Astra J Sports Tourer: wheelbase and tyre radius, metres. */
 const WHEELBASE = 2.685;
@@ -79,6 +81,11 @@ export class AstraCarLayer implements CustomLayerInterface {
   /** The shared scene engine (stageCore); its rig lives in this layer's scene while driving. */
   engine: AstraStageEngine | null = null;
   private ember!: THREE.Mesh;
+  /** The route's flowing chevrons (routeArrows.ts). */
+  readonly arrows = new RouteArrows();
+  private pulseAt = -1e9;
+  /** The launch pulse under the car: a new route, a recentre. */
+  pulse(): void { this.pulseAt = performance.now(); }
   /** The engine's scene being shown full screen instead of the map (deuren, gordels, shutdown, ...), or null. */
   studioMode: string | null = null;
   /** The rig merged per material for driving (see navBatch.ts). */
@@ -121,7 +128,8 @@ export class AstraCarLayer implements CustomLayerInterface {
     // the parking sensor arcs and belt alerts belong to their own scenes, not to driving
     this.rig.signals.setVisible(false);
     this.rig.seatbelts.group.visible = false;
-    this.engine.setMapMarkerVisible(true);
+    // under the car: the nav scene's own forward arrow and ember halo (headunitStage), not a ring
+    this.engine.setMapMarkerVisible(false);
     const car = this.carGroup;
     car.add(this.rig.root);
     car.updateMatrixWorld(true);
@@ -150,17 +158,24 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.worldScene.add(new THREE.HemisphereLight(0xdbe4f0, 0x120808, 1.2));
     this.worldScene.add(this.world);
 
-    // warm ember under the car, the Astra red the rest of the head unit uses
-    const emberMat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uEnergy: { value: 1 }, uColor: { value: new THREE.Color('#ff1a12') } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform float uEnergy; uniform vec3 uColor; varying vec2 vUv; void main(){ vec2 p = vUv*2.0-1.0; p.y *= 0.62; float r = length(p); float a = exp(-r*r*4.0)*0.42*uEnergy; gl_FragColor = vec4(uColor*a, a); }',
+    // the nav scene's marker (astra-3d-nav headunitStage): a warm ember halo under the car and a
+    // crisp forward chevron ahead of the bumper, breathing with the music, a pulse when a route starts
+    const arrowMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uVisibility: { value: 1 }, uEnergy: { value: 1 }, uPulseRing: { value: 0 },
+        uMusicBeat: { value: 0 }, uMusicEnergy: { value: 1 }, uTime: { value: 0 },
+        uAccent: { value: new THREE.Color('#ff2b14') },
+      },
+      vertexShader: ARROW_VERTEX_SHADER,
+      fragmentShader: ARROW_FRAGMENT_SHADER,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     });
-    this.ember = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7.0), emberMat);
+    this.ember = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 7.8), arrowMat);
     this.ember.rotation.x = -Math.PI / 2;
-    this.ember.position.y = 0.02;
+    this.ember.position.set(0, 0.012, 0.45);
+    this.ember.renderOrder = 2;
     this.extras.add(this.ember);
+    this.worldScene.add(this.arrows.mesh);
   }
 
   /** A new GPS fix (or a simulated one). Heading in degrees clockwise from north, speed m/s. */
@@ -292,12 +307,12 @@ export class AstraCarLayer implements CustomLayerInterface {
       turnRight: (this.inputs.turnRight || this.inputs.hazard) ? blink : 0,
       interiorLeds: ignitionOn ? Math.min(1, (hl > 0.35 ? 0.65 : 0.35) + beat * 0.25) : 0,
     });
-    (this.ember.material as THREE.ShaderMaterial).uniforms.uEnergy.value = 0.8 + beat * 0.8 + 0.08 * Math.sin(now / 520);
-    if (this.engine?.mapMarker?.visible) {
-      const mu = (this.engine.mapMarker.material as THREE.ShaderMaterial).uniforms;
-      if (mu.uPulse) mu.uPulse.value = beat;
-      if (mu.uTime) mu.uTime.value = now / 1000;
-    }
+    const au = (this.ember.material as THREE.ShaderMaterial).uniforms;
+    au.uEnergy.value = ignitionOn ? 1 : 0.08;
+    au.uMusicBeat.value = beat;
+    au.uTime.value = now / 1000;
+    const pr = (now - this.pulseAt) / 1400;
+    au.uPulseRing.value = pr > 0 && pr < 1 ? pr : 0;
   }
 
   /**
@@ -406,7 +421,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     // its nav_drive shows a studio road + arrow under the car: the map is the road here
     e.headunitStage.group.visible = false;
     e.rearCam.setVisible(false);
-    e.setMapMarkerVisible(true);
+    e.setMapMarkerVisible(false); // the map has its own arrow under the car (this.ember)
     this.batch?.setActive(true);
     this.studioMode = null;
     this.studioLast = 0;
@@ -447,6 +462,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     // map-anchored objects: their offset from the car in metres
     const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);
     this.world.visible = !this.hideWorld;
+    this.arrows.update(this.pos, this.speed, this.inputs.musicBeat * this.prefs.musicLights, performance.now(), !this.hideWorld);
     for (const w of this.worldItems) {
       const east = (w.at[0] - this.pos[0]) * 111320 * cosLat;
       const north = (w.at[1] - this.pos[1]) * 110540;
