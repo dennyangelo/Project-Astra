@@ -2,6 +2,9 @@
 
 package com.openauto.dash
 
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.ColorFilter
 import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -414,7 +417,12 @@ internal fun ManeuverIcon(nav: NavState, size: Dp) {
             .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
+        val arrow = remember(nav.maneuver) { maneuverArrow(nav.maneuver) }
+        if (arrow != null) {
+            // the same arrows as Astra Drive's turn card, from the manoeuvre itself (the drawn
+            // bitmap of the navigation library could point the other way)
+            Image(arrow, contentDescription = nav.instruction, colorFilter = ColorFilter.tint(DashColors.OnAccent), modifier = Modifier.size(size * 0.62f))
+        } else if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = nav.instruction,
@@ -430,6 +438,21 @@ internal fun ManeuverIcon(nav: NavState, size: Dp) {
             )
         }
     }
+}
+
+/** Astra Drive's turn arrows (drive.ts ARROWS), 24×24, for a [Maneuvers] name; null when there is none. */
+private fun maneuverArrow(maneuver: String?): ImageVector? {
+    val d = when (maneuver) {
+        Maneuvers.LEFT -> "M3 12l6-6v4h8a4 4 0 014 4v7h-4v-7h-8v4z"
+        Maneuvers.RIGHT -> "M21 12l-6-6v4H7a4 4 0 00-4 4v7h4v-7h8v4z"
+        Maneuvers.STRAIGHT -> "M12 3l6 6h-4v12h-4V9H6z"
+        Maneuvers.UTURN -> "M8 21V9a5 5 0 0110 0v4h3l-5 6-5-6h3V9a1 1 0 00-2 0v12z"
+        Maneuvers.ARRIVE -> "M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9.5A2.5 2.5 0 1112 6.5a2.5 2.5 0 010 5z"
+        else -> return null
+    }
+    return ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .addPath(PathParser().parsePathString(d).toNodes(), fill = SolidColor(Color.White))
+        .build()
 }
 
 /** The "On my way" button beside the ETA chips, as tall as the other actions used at speed. */

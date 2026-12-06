@@ -543,11 +543,10 @@ function setView(next: View): void {
   if (next === 'follow' && car.pos) {
     // glide back behind the car, then the follow loop takes over
     flying = true;
-    map.easeTo({
+    void easeCam({
       center: offset(car.pos, car.heading, 6), zoom: prefs.zoomSlow, bearing: car.heading, pitch: prefs.pitch,
-      duration: prefs.transitionMs, easing: easeInOutCubic,
-    });
-    map.once('moveend', () => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
+      duration: prefs.transitionMs,
+    }).then(() => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
   }
 }
 
@@ -731,6 +730,7 @@ function closestOnSegment(p: LngLat, a: LngLat, b: LngLat): LngLat {
 
 function setRoute(line: LngLat[], osrmSteps: any[]): void {
   if (line.length > 1) prefetchRoute(line);
+  (window as any).__routeLine = line; // DevTools / emulator drive tests
   route = new RouteLine(line);
   alongM = 0;
   let cum = 0;
@@ -911,16 +911,25 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
 }
 
 function easeCam(opts: maplibregl.EaseToOptions & { duration: number }): Promise<void> {
-  return new Promise((resolve) => {
-    map.easeTo({ ...opts, essential: true, easing: easeInOutCubic });
-    map.once('moveend', () => resolve());
-  });
+  return cameraMove(opts.duration, () => map.easeTo({ ...opts, essential: true, easing: easeInOutCubic }));
 }
 
 function flyTo(opts: maplibregl.FlyToOptions & { duration: number }): Promise<void> {
+  return cameraMove(opts.duration, () => map.flyTo({ ...opts, essential: true, curve: 1.3, easing: easeInOutCubic }));
+}
+
+/**
+ * One camera move that always ends: on its 'moveend', or a little after its length when MapLibre
+ * sends none (a move to where the camera already is, or one cut short by another). Without the
+ * second, a missed 'moveend' left the follow camera off for the rest of the drive.
+ */
+function cameraMove(duration: number, start: () => void): Promise<void> {
   return new Promise((resolve) => {
-    map.flyTo({ ...opts, essential: true, curve: 1.3, easing: easeInOutCubic });
-    map.once('moveend', () => resolve());
+    let done = false;
+    const finish = () => { if (!done) { done = true; map.off('moveend', finish); clearTimeout(timer); resolve(); } };
+    const timer = setTimeout(finish, duration + 400);
+    map.on('moveend', finish);
+    start();
   });
 }
 
@@ -1337,6 +1346,8 @@ const AstraDrive = {
     }
     if ('sim' in c) document.body.dataset.sim = c.sim ? '1' : '0';
   },
+  /** As if the driver picked this place in the search bar (tests, and Astra's own "drive here"). */
+  pickPlace(lat: number, lon: number, label: string, housenumber?: string) { void pick([lon, lat], label, housenumber); },
   /** 'full' or 'minimap': the same map, shown in the GTA circle without its buttons and cards. */
   frame(kind: string) {
     const next = kind === 'minimap' ? 'minimap' : 'full';

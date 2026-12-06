@@ -815,9 +815,11 @@ internal fun TileContent(
                 remember { AstraDrive.load(ctx) }
                 // one map everywhere: Astra Drive (the same WebView moves to the media stage and the GTA circle)
                 AstraDrivePanel(modifier = Modifier.fillMaxSize())
-                // Google Maps / Waze next turn, floated over the MapLibre map.
+                // Google Maps / Waze next turn, floated over the map. Astra's own route has its turn
+                // card in the map itself: a second card here only said the same twice.
                 val nav by NavDirections.state.collectAsState()
-                if (nav.active) {
+                val ownRoute by InAppNav.guidance.collectAsState()
+                if (nav.active && ownRoute == null) {
                     DirectionsBanner(
                         nav = nav,
                         modifier = Modifier
