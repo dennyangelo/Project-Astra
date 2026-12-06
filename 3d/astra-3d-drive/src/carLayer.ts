@@ -39,6 +39,9 @@ export interface CarInputs {
   reverse: boolean;
   /** 0..1 bass kick from the media visualizer. */
   musicBeat: number;
+  /** Fog lights from the bus: the front ones light the headlamps, the rear one the tail lights bright. */
+  fogFront?: boolean;
+  fogRear?: boolean;
 }
 
 /** Local metres (y up, +z north, +x east) to mercator's axes (x east, y south, z up). */
@@ -295,10 +298,10 @@ export class AstraCarLayer implements CustomLayerInterface {
       return;
     }
     const ignitionOn = this.inputs.ignition !== false;
-    const hl = ignitionOn ? this.inputs.headlights : 0;
+    const hl = ignitionOn ? Math.max(this.inputs.headlights, this.inputs.fogFront ? 0.88 : 0) : 0;
     const tl = !ignitionOn || hl <= 0.01
       ? 0
-      : Math.min(1, (hl > 0.35 ? 0.82 : 0.45) + beat * 0.35);
+      : this.inputs.fogRear ? 1 : Math.min(1, (hl > 0.35 ? 0.82 : 0.45) + beat * 0.35);
     this.rig.setVehicleLights({
       headlights: hl,
       taillights: tl,

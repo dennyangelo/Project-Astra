@@ -548,6 +548,7 @@ internal object AstraDrive {
                     }
                 )
                 o.put("hazard", CarLight.HAZARD in lights)
+                o.put("fogFront", CarLight.FRONT_FOG in lights).put("fogRear", CarLight.REAR_FOG in lights)
                 val ind = v[3] as? com.openauto.dash.vehicle.Indicators
                 o.put("turnLeft", ind?.left == true).put("turnRight", ind?.right == true)
                 val wheel = v[4] as? Double
@@ -593,24 +594,65 @@ internal object AstraDrive {
         }
     }
 
-    /** Which full-screen scene the page shows: the engine off, then an open door, then an open belt, else the map. */
+    /**
+     * Which full-screen scene the page shows, from the bus: the engine off, then reverse gear
+     * (the rear view with the steering and the six sensor zones), then an open door, then an open
+     * belt, then the parking sensors seeing something at walking pace; else the map.
+     */
     private fun startSceneFeed() {
         scope.launch {
+            val bus = Vehicle.bus
+            val car = combine(reversingFlow(), bus.value(K.RADAR), bus.value(K.STEERING_ANGLE), bus.value(K.SPEED)) { r, radar, wheel, speed ->
+                CarScene(r == true, radar as? Radar, wheel as? Double, (speed as? Number)?.toDouble())
+            }.distinctUntilChanged()
             combine(DoorAlertOverlay.alert, BeltAlertOverlay.forScene, ignitionFlow(), _scenes, _test) { doors, belt, ignition, scenes, test ->
+                listOf(doors, belt, ignition, scenes, test)
+            }.combine(car) { a, c ->
+                @Suppress("UNCHECKED_CAST")
+                val test = a[4] as Pair<String, String?>?
+                val doors = a[0] as McuReader.DoorState?
                 fun b(v: Boolean) = if (v) 1 else 0
                 when {
                     test != null -> "AstraDrive.scene(${JSONObject.quote(test.first)}" + (test.second?.let { ",${JSONObject.quote(it)}" } ?: "") + ")"
-                    !scenes -> "AstraDrive.scene('nav_drive')"
-                    ignition == false -> "AstraDrive.scene('shutdown')"
-                    doors != null -> {
-                        val a = JSONArray(listOf(b(doors.frontLeft), b(doors.frontRight), b(doors.rearLeft), b(doors.rearRight), b(doors.bonnet), b(doors.tailgate)))
-                        "AstraDrive.scene('deuren',${JSONObject.quote(JSONObject().put("doors", a).toString())})"
+                    a[3] != true -> "AstraDrive.scene('nav_drive')"
+                    a[2] == false -> "AstraDrive.scene('shutdown')"
+                    c.reverse -> {
+                        val ctx = appContext
+                        val sign = if (ctx != null && prefs(ctx)[STEER_INVERT]) -1 else 1
+                        val steer = ((c.wheel ?: 0.0) * sign / 15.8 * 10).roundToInt().coerceIn(-340, 340)
+                        val arr = JSONArray(listOf(steer) + pdcZones(c.radar) + listOf(1, 1, 1, 0, 1))
+                        "AstraDrive.scene('rearcam',${JSONObject.quote(JSONObject().put("rearcam", arr).toString())})"
                     }
-                    belt -> "AstraDrive.scene('gordels',${JSONObject.quote(JSONObject().put("seats", JSONArray(listOf(1, 0, 0, 0, 0))).toString())})"
+                    doors != null -> {
+                        val d = JSONArray(listOf(b(doors.frontLeft), b(doors.frontRight), b(doors.rearLeft), b(doors.rearRight), b(doors.bonnet), b(doors.tailgate)))
+                        "AstraDrive.scene('deuren',${JSONObject.quote(JSONObject().put("doors", d).toString())})"
+                    }
+                    a[1] == true -> "AstraDrive.scene('gordels',${JSONObject.quote(JSONObject().put("seats", JSONArray(listOf(1, 0, 0, 0, 0))).toString())})"
+                    c.radar?.active == true && (c.speed ?: 0.0) < PDC_MAX_KMH ->
+                        "AstraDrive.scene('pdc',${JSONObject.quote(JSONObject().put("pdc", JSONArray(pdcZones(c.radar))).toString())})"
                     else -> "AstraDrive.scene('nav_drive')"
                 }
             }.distinctUntilChanged().collect { queue("scene", it) }
         }
+    }
+
+    private data class CarScene(val reverse: Boolean, val radar: Radar?, val wheel: Double?, val speed: Double?)
+
+    /** Above this the parking sensors' scene gives way to the map again. */
+    private const val PDC_MAX_KMH = 12.0
+
+    /**
+     * The car's sensors as the scene's six zones and its side flag: front left/centre/right, rear
+     * left/centre/right (each the closest of its two sensors), 3 = red (close), 2 = orange, 1 = green, 0 = nothing.
+     */
+    internal fun pdcZones(r: Radar?): List<Int> {
+        if (r == null) return listOf(0, 0, 0, 0, 0, 0, 0)
+        fun zone(l: List<Int?>, from: Int, to: Int): Int {
+            val near = (from..to).mapNotNull { l.getOrNull(it) }.filter { it in 1..Radar.MAX_LEVEL }.minOrNull() ?: return 0
+            return when { near <= 3 -> 3; near <= 6 -> 2; else -> 1 }
+        }
+        val sides = (r.left + r.right).any { it != null && it in 1..Radar.MAX_LEVEL }
+        return listOf(zone(r.front, 0, 1), zone(r.front, 2, 3), zone(r.front, 4, 5), zone(r.rear, 0, 1), zone(r.rear, 2, 3), zone(r.rear, 4, 5), if (sides) 1 else 0)
     }
 
     /** An emergency vehicle reported within 1.5 km (ahead, or right behind us): the lane guide. */

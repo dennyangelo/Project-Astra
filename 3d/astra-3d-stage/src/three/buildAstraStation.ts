@@ -3914,9 +3914,11 @@ export function buildAstraStation(
     alphaTest: 0.5,
     roughness: 1.0,
     metalness: 1.0,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.095,
-    envMapIntensity: 0.92,
+    // deep black, not silver: a metallic base takes the room's reflections in its own colour,
+    // so they are kept low and the coat a satin gloss (the same car on the map and in every scene)
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.11,
+    envMapIntensity: 0.35,
     side: THREE.DoubleSide,
   });
 
@@ -3947,9 +3949,11 @@ export function buildAstraStation(
     alphaTest: 0.5,
     roughness: 1.0,
     metalness: 1.0,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.095,
-    envMapIntensity: 0.92,
+    // deep black, not silver: a metallic base takes the room's reflections in its own colour,
+    // so they are kept low and the coat a satin gloss (the same car on the map and in every scene)
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.11,
+    envMapIntensity: 0.35,
     side: THREE.DoubleSide,
   });
 
@@ -4069,9 +4073,11 @@ export function buildAstraStation(
     color: new THREE.Color(initialCarColor),
     metalness: 0.44,
     roughness: 0.20,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.095,
-    envMapIntensity: 0.92,
+    // deep black, not silver: a metallic base takes the room's reflections in its own colour,
+    // so they are kept low and the coat a satin gloss (the same car on the map and in every scene)
+    clearcoat: 0.6,
+    clearcoatRoughness: 0.11,
+    envMapIntensity: 0.35,
   });
 
   const polishedChromeMat = new THREE.MeshPhysicalMaterial({
