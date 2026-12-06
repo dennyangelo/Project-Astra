@@ -10,7 +10,8 @@ Custom **Opel Astra** Android headunit launcher, 3D vehicle modal system, and wi
   - Instant auto-opening keyboard on the phone when an input field opens on the headunit, with smooth backspace/enter handling.
   - **Waze** route mirroring, previewing, and direct route overwrite/stop on the headunit.
   - **YouTube & YouTube Music** direct `videoId` playback, phone-to-headunit audio handoff, and bidirectional skip/pause sync.
-- **GitHub Auto-Updater**: Checks `dennyangelo/Astra` Releases directly for `Astra` and `AstraLink` updates and cleans up temporary APK files after install.
+- **GitHub Auto-Updater**: Checks `dennyangelo/Astra` Releases directly for `Astra`, `AstraLink` and `AstraHerstel` updates and cleans up temporary APK files after install.
+- **Astra Herstel (recovery)**: One button that puts a unit back the way it was set up after a USB `project.zip` or a flash — bar heights, bottom bar app, overlays, LSPosed bar module, fullscreen, USB host. It repairs only as the newest build: the release is checked first, and the gate only opens past a repair that cannot happen (another key, no root, no network).
 
 ## Repository Structure
 
@@ -19,6 +20,7 @@ Astra/
 ├── android/
 │   ├── astra-launcher/     # Headunit launcher & 3D dashboard (:app)
 │   ├── astra-link/         # Phone companion app (:companion)
+│   ├── astra-herstel/      # Head unit recovery app (:herstel)
 │   ├── astra-display/      # Secondary display module (:display)
 │   ├── protocol-link/      # Encrypted phone <-> headunit channel (:link)
 │   ├── protocol-unit/      # Headunit protocol definitions (:unitproto)
@@ -36,5 +38,9 @@ Astra/
 ## Building
 
 ```bash
-./gradlew :app:assembleGithubDebug :companion:assembleGithubDebug
+./gradlew :app:assembleGithubDebug :companion:assembleGithubDebug :herstel:assembleDebug
 ```
+
+The three apps ship together: every GitHub release carries `Astra-<version>.apk`,
+`AstraLink.apk` and `AstraHerstel.apk`, and each app's updater ignores the other
+two (`UpdateManager.isLauncherApk`, `CompanionUpdate`, `HerstelUpdate`).

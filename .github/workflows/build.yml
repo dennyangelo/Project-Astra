@@ -41,8 +41,8 @@ jobs:
       matrix:
         include:
           - edition: github
-            lint: ':app:lintGithubDebug :companion:lintGithubDebug'
-            tests: ':app:testGithubDebugUnitTest :companion:testGithubDebugUnitTest :link:test :display:test :unitproto:test :roadreplay:test'
+            lint: ':app:lintGithubDebug :companion:lintGithubDebug :herstel:lintDebug'
+            tests: ':app:testGithubDebugUnitTest :companion:testGithubDebugUnitTest :herstel:testDebugUnitTest :link:test :display:test :unitproto:test :roadreplay:test'
 
     steps:
       - name: Checkout repository
@@ -109,7 +109,7 @@ jobs:
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Build the GitHub edition (debug)
-        run: ./gradlew :app:assembleGithubDebug :companion:assembleGithubDebug :fakeunit:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleGithubDebug :companion:assembleGithubDebug :herstel:assembleDebug :fakeunit:assembleDebug --stacktrace
 
       - name: Upload debug APKs
         uses: actions/upload-artifact@v4
@@ -118,6 +118,7 @@ jobs:
           path: |
             android/astra-launcher/build/outputs/apk/github/debug/*.apk
             android/astra-link/build/outputs/apk/github/debug/*.apk
+            android/astra-herstel/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
   # The two editions are built side by side, each on a machine of its own (one
@@ -219,17 +220,20 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:assembleGithubRelease --no-daemon --max-workers=1 --stacktrace
           ./gradlew :companion:assembleGithubRelease --no-daemon --max-workers=1 --stacktrace
+          ./gradlew :herstel:assembleRelease --no-daemon --max-workers=1 --stacktrace
 
       # The launcher ships as Dashwheel-<version>.apk (the in-app updater takes
       # any .apk but the companion). The phone companion app ships in the same
       # release, under the name the launcher's pairing screen links to (and its
-      # updater skips).
+      # updater skips). The head unit's recovery app ships as AstraHerstel.apk,
+      # the name its own updater looks for in the release.
       - name: Name the outputs (GitHub edition)
         if: ${{ matrix.edition == 'github' }}
         run: |
           v=$VERSION_NAME
           cp android/astra-launcher/build/outputs/apk/github/release/app-github-release.apk "Astra-$v.apk"
           cp android/astra-link/build/outputs/apk/github/release/companion-github-release.apk AstraLink.apk
+          cp android/astra-herstel/build/outputs/apk/release/herstel-release.apk AstraHerstel.apk
 
       - name: Upload APK artifact
         if: ${{ matrix.edition == 'github' }}
@@ -239,6 +243,7 @@ jobs:
           path: |
             Astra-${{ env.VERSION_NAME }}.apk
             AstraLink.apk
+            AstraHerstel.apk
           if-no-files-found: error
 
       # The Play edition (bundles and APK) is a workflow artifact only, never a
@@ -323,6 +328,7 @@ jobs:
           files: |
             Astra-${{ env.VERSION_NAME }}.apk
             AstraLink.apk
+            AstraHerstel.apk
           body_path: ${{ runner.temp }}/release-notes.md
 
       - name: Publish branch pre-release
@@ -336,6 +342,7 @@ jobs:
           files: |
             Astra-${{ env.VERSION_NAME }}.apk
             AstraLink.apk
+            AstraHerstel.apk
           body: |
             Test build of branch `${{ github.ref_name }}` at ${{ github.sha }}.
             Signed with the release key, so it installs over the current version; its

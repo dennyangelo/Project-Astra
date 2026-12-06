@@ -580,11 +580,12 @@ class UpdateManager(private val context: Context) {
         /**
          * The launcher's own APK among a release's assets, as (name, URL)
          * pairs in the release's order: the first `.apk` that is neither the
-         * phone companion, nor the Play edition's APK (a "-play" name, kept
-         * for testers; it would not install over the GitHub edition's key,
-         * and must never be offered to it), nor a Play bundle (`.aab`). The
-         * URL comes from a document fetched over the network: only GitHub's
-         * own release hosts, over https, are accepted.
+         * phone companion, nor the head unit's recovery app (AstraHerstel.apk,
+         * in the same release, updated by itself), nor the Play edition's APK
+         * (a "-play" name, kept for testers; it would not install over the
+         * GitHub edition's key, and must never be offered to it), nor a Play
+         * bundle (`.aab`). The URL comes from a document fetched over the
+         * network: only GitHub's own release hosts, over https, are accepted.
          */
         internal fun pickLauncherApk(assets: List<Pair<String, String>>): String? {
             for ((name, url) in assets) {
@@ -601,6 +602,7 @@ class UpdateManager(private val context: Context) {
         internal fun isLauncherApk(name: String): Boolean =
             name.endsWith(".apk", ignoreCase = true) &&
                 !name.equals(COMPANION_APK_NAME, ignoreCase = true) &&
+                !name.equals(RECOVERY_APK_NAME, ignoreCase = true) &&
                 !name.contains("-play", ignoreCase = true)
 
         private const val APK_NAME = "Astra-update.apk"
@@ -633,6 +635,8 @@ class UpdateManager(private val context: Context) {
         private const val STALL_MS = 5 * 60_000L
         /** The phone companion app's asset in each release (see build.yml). */
         const val COMPANION_APK_NAME = "AstraLink.apk"
+        /** The head unit's recovery app's asset in each release (see build.yml). */
+        private const val RECOVERY_APK_NAME = "AstraHerstel.apk"
         private val ALLOWED_DOWNLOAD_HOSTS = setOf("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
     }
 }

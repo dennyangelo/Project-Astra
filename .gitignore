@@ -7,6 +7,10 @@ app/build/
 *.apk
 # The firmware volume overlay, built by tools/volume-overlay/build.sh and shipped in the GitHub edition.
 !app/src/github/assets/volume_overlay.apk
+# The recovery app puts these back on a unit that lost them (assets/herstel.sh).
+!android/astra-herstel/src/main/assets/AstraSystemUIMotion.apk
+!android/astra-herstel/src/main/assets/overlay_systemui_topbar_full.apk
+!android/astra-herstel/src/main/assets/AstraQuickController.apk
 *.aab
 *.ap_
 *.dex
@@ -23,6 +27,8 @@ keystore.properties
 # IDE
 .idea/
 *.iml
+# IntelliJ compiles each module into a bin/ folder; it is not source.
+bin/
 .DS_Store
 captures/
 

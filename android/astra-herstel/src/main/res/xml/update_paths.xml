@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What FileProvider may hand to Android's installer: the update APK in the
+     app's own cache (the only file this app ever shares). -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

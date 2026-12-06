@@ -21,7 +21,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Astra"
-include(":app", ":companion", ":link", ":display", ":unitproto", ":fakeunit", ":baselineprofile", ":roadreplay")
+include(":app", ":companion", ":link", ":display", ":unitproto", ":fakeunit", ":baselineprofile", ":roadreplay", ":herstel")
 
 project(":app").projectDir = file("android/astra-launcher")
 project(":companion").projectDir = file("android/astra-link")
@@ -31,3 +31,7 @@ project(":unitproto").projectDir = file("android/protocol-unit")
 project(":fakeunit").projectDir = file("android/emulator-unit")
 project(":baselineprofile").projectDir = file("android/baselineprofile")
 project(":roadreplay").projectDir = file("tools/roadwatch-replay")
+
+// The head unit's recovery app: it repairs a unit, and updates itself from the
+// same GitHub release as the launcher and the companion.
+project(":herstel").projectDir = file("android/astra-herstel")

@@ -68,6 +68,7 @@ class UpdateManagerTest {
         assertFalse(UpdateManager.isLauncherApk("Dashwheel-1.0.42-Play.apk"))
         assertFalse(UpdateManager.isLauncherApk("Dashwheel-1.0.42.aab"))
         assertFalse(UpdateManager.isLauncherApk("AstraLink.apk"))
+        assertFalse(UpdateManager.isLauncherApk("AstraHerstel.apk"))
         assertFalse(UpdateManager.isLauncherApk("Dashwheel-1.0.42.apk.sha256"))
     }
 

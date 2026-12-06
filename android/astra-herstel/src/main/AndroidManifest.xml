@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Astra Herstel: a recovery app for the QF head unit. It updates itself from
+     the GitHub release (HerstelUpdate.java) and refuses to work until the
+     newest build is installed, so no unit is repaired by an old build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The update check and the APK download. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Only the fallback installer (Android's own) needs this; the root path
+         installs through su, which needs no grant. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:label="Astra Herstel"
+        android:icon="@android:drawable/ic_menu_rotate"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="unspecified">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The downloaded update lives in the app's own cache; Android's
+             installer reads it over this provider. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
+    </application>
+</manifest>
