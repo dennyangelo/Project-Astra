@@ -19,6 +19,8 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebResourceResponse
+import android.webkit.WebResourceRequest
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
@@ -204,11 +206,26 @@ internal object AstraDrive {
     /** Per channel the newest call; [sent] what the page already has (cleared when it loads again). */
     private val latest = LinkedHashMap<String, String>().apply {
         // the order they are sent in: prefs before anything is drawn, the route before its destination
-        for (c in listOf("prefs", "location", "route", "destination", "reports", "emergency", "car", "scene", "climate")) put(c, "")
+        for (c in listOf("prefs", "frame", "location", "route", "destination", "reports", "emergency", "car", "scene", "climate")) put(c, "")
     }
     private val sent = HashMap<String, String>()
 
-    fun attach(container: FrameLayout) {
+    /**
+     * Every container that shows Astra Drive right now, the newest last. There is one map (one
+     * WebView): the newest container has it, and when that one goes (the YouTube stage closing,
+     * the GTA circle hiding) the map goes back to the one before it, so the home tile never stays
+     * black and there is never a second, different map.
+     */
+    private val hosts = ArrayList<Pair<FrameLayout, String>>()
+
+    /** [frame]: "full" (the tile, the stage) or "minimap" (the GTA circle: no buttons, no cards). */
+    fun attach(container: FrameLayout, frame: String = "full") {
+        hosts.removeAll { it.first === container }
+        hosts.add(container to frame)
+        show(container, frame)
+    }
+
+    private fun show(container: FrameLayout, frame: String) {
         val wv = ensureWebView(container.context)
         if (wv.parent !== container) {
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -217,6 +234,7 @@ internal object AstraDrive {
         host = container
         _onScreen.value = container.isShown && container.windowVisibility == View.VISIBLE
         wv.onResume()
+        latest["frame"] = "AstraDrive.frame && AstraDrive.frame('$frame')"
         flush()
         val p = prefs(container.context)
         if (p[MUSIC_LIGHTS] > 0f || p[MAP_MUSIC] > 0f) beat.start(container.context)
@@ -228,7 +246,12 @@ internal object AstraDrive {
     }
 
     fun detach(container: FrameLayout) {
+        hosts.removeAll { it.first === container }
         if (host !== container) return
+        // back to the container before it, when it is still there
+        hosts.lastOrNull()?.let { (prev, frame) ->
+            if (prev.isAttachedToWindow) { show(prev, frame); return }
+        }
         host = null
         _onScreen.value = false
         beat.stop()
@@ -293,6 +316,10 @@ internal object AstraDrive {
                 }
             }
             webViewClient = object : WebViewClient() {
+                // the map server's style, tiles and fonts: kept on disk, so the map is there without internet
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                    request?.let { runCatching { DriveTileCache.intercept(app, it) }.getOrNull() }
+
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     ready = false
                     sent.clear()
@@ -700,7 +727,7 @@ internal object AstraDrive {
 
 /** The map tile with Astra Drive in it; the WebView survives the tile (see [AstraDrive]). */
 @Composable
-internal fun AstraDrivePanel(modifier: Modifier = Modifier) {
+internal fun AstraDrivePanel(modifier: Modifier = Modifier, frame: String = "full") {
     val context = LocalContext.current
     val container = remember {
         object : FrameLayout(context) {
@@ -711,7 +738,7 @@ internal fun AstraDrivePanel(modifier: Modifier = Modifier) {
         }.apply { setBackgroundColor(Color.BLACK) }
     }
     DisposableEffect(container) {
-        AstraDrive.attach(container)
+        AstraDrive.attach(container, frame)
         onDispose { AstraDrive.detach(container) }
     }
     AndroidView(factory = { container }, modifier = modifier)

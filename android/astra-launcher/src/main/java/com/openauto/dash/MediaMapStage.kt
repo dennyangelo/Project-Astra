@@ -406,7 +406,6 @@ internal fun MediaMapStageOverlay(modifier: Modifier = Modifier) {
     val showFullMap = alertExpanded || mode == MediaMapStage.StageMode.MAP_MINI_VISUALIZER
     val ytFullscreen by MediaMapStage.ytFullscreenDetected.collectAsState()
     val preferYouTube by MediaMapStage.preferYouTube.collectAsState()
-    val astraDriveOn by AstraDrive.enabled.collectAsState()
     val mediaController = remember { CarMediaController.shared(context) }
     val media by mediaController.mediaState.collectAsState()
     val stageTitle by MediaMapStage.nowTitle.collectAsState()
@@ -490,11 +489,7 @@ internal fun MediaMapStageOverlay(modifier: Modifier = Modifier) {
                         scaleY = s
                     }
             ) {
-                if (astraDriveOn) {
-                    AstraDrivePanel(modifier = Modifier.fillMaxSize())
-                } else {
-                    MapLibrePanel(modifier = Modifier.fillMaxSize(), wallpaper = false)
-                }
+                AstraDrivePanel(modifier = Modifier.fillMaxSize())
             }
         }
 
@@ -847,122 +842,11 @@ private fun GtaCircleMinimap(
     onTapOpenFullMap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
-
-    MapServers.load(context)
-    val servers by MapServers.current.collectAsState()
-    val guidance by InAppNav.guidance.collectAsState()
-    val shadow by ShadowRoute.drawn.collectAsState()
-    val guidedRoute = guidance?.route ?: shadow
-    val trafficSpots by TrafficReports.spots.collectAsState()
-    val osmCameras by SpeedCameras.nearby.collectAsState()
-    val liveIncidents by LiveTrafficFeed.incidents.collectAsState()
-    val liveLines by LiveTrafficFeed.lines.collectAsState()
     val loc by LocationFeed.location.collectAsState()
-    val heading by LocationFeed.headingDeg.collectAsState()
     val signals = rememberMapEdgeSignals()
-
-    val mapView = remember {
-        MapLibre.getInstance(context)
-        val options = MapLibreMapOptions.createFromAttributes(context, null)
-            .textureMode(true)
-            .foregroundLoadColor(android.graphics.Color.BLACK)
-        MapView(context, options).apply { setMaximumFps(15) }
-    }
-    var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
-    var styleReady by remember { mutableStateOf(false) }
-    var navRoute by remember { mutableStateOf<NavigationMapRoute?>(null) }
-
-    DisposableEffect(lifecycleOwner) {
-        mapView.onCreate(null)
-        var started = false
-        var resumed = false
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> if (!started) { started = true; mapView.onStart() }
-                Lifecycle.Event.ON_RESUME -> if (!resumed) { resumed = true; mapView.onResume() }
-                Lifecycle.Event.ON_PAUSE -> if (resumed) { resumed = false; mapView.onPause() }
-                Lifecycle.Event.ON_STOP -> if (started) { started = false; mapView.onStop() }
-                else -> {}
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            if (resumed) runCatching { mapView.onPause() }
-            if (started) runCatching { mapView.onStop() }
-            runCatching { mapView.onDestroy() }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        mapView.getMapAsync { map ->
-            map.uiSettings.apply {
-                isLogoEnabled = false
-                isAttributionEnabled = false
-                isCompassEnabled = false
-            }
-            map.setStyle(Style.Builder().fromUri(servers.styleDark)) { style ->
-                runCatching { AstraMapLook.apply(style) }
-                mapRef = map
-                styleReady = true
-                runCatching { navRoute = NavigationMapRoute(mapView, map) }
-                runCatching {
-                    val lc = map.locationComponent
-                    lc.activateLocationComponent(
-                        LocationComponentActivationOptions.builder(context, style)
-                            .locationComponentOptions(
-                                LocationComponentOptions.builder(context)
-                                    .foregroundDrawable(R.drawable.map_car_glow)
-                                    .bearingDrawable(R.drawable.map_car_glow)
-                                    .gpsDrawable(R.drawable.map_car_glow)
-                                    .backgroundTintColor(android.graphics.Color.TRANSPARENT)
-                                    .accuracyAlpha(0f)
-                                    .build()
-                            )
-                            .useDefaultLocationEngine(false)
-                            .build()
-                    )
-                    lc.isLocationComponentEnabled = true
-                    lc.cameraMode = CameraMode.TRACKING_GPS
-                    lc.renderMode = RenderMode.GPS
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(styleReady, loc, heading) {
-        val map = mapRef ?: return@LaunchedEffect
-        val fix = loc ?: return@LaunchedEffect
-        runCatching { map.locationComponent.forceLocationUpdate(fix) }
-        val targetZoom = MediaMapStage.gtaZoomForSpeedMps(fix.takeIf { it.hasSpeed() }?.speed)
-        val targetBearing = (if (fix.hasBearing()) fix.bearing else heading ?: 0f).toDouble()
-        val cam = org.maplibre.android.camera.CameraPosition.Builder()
-            .target(LatLng(fix.latitude, fix.longitude))
-            .zoom(targetZoom)
-            .tilt(48.0)
-            .bearing(targetBearing)
-            .build()
-        runCatching { map.animateCamera(CameraUpdateFactory.newCameraPosition(cam), 550) }
-    }
-
-    LaunchedEffect(navRoute, guidedRoute, styleReady) {
-        if (!styleReady) return@LaunchedEffect
-        val line = navRoute ?: return@LaunchedEffect
-        if (guidedRoute != null) runCatching { line.addRoute(guidedRoute) }
-        else runCatching { line.removeRoute() }
-    }
-
-    LaunchedEffect(styleReady, trafficSpots, osmCameras, liveIncidents, liveLines) {
-        if (styleReady) mapRef?.style?.let { TrafficMap.update(it, trafficSpots, osmCameras, liveIncidents, liveLines) }
-    }
-
     val ringTick = if (signals.any) rememberWallClock(90L).value else 0L
     val ringAlpha = if (signals.any && (ringTick / 450L) % 2L == 0L) 1f else 0.35f
 
@@ -970,21 +854,13 @@ private fun GtaCircleMinimap(
         modifier = modifier
             .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
             .size(216.dp)
-            .pointerInput(Unit) {
-                detectDragGestures { change, drag ->
-                    change.consume()
-                    offsetX += drag.x
-                    offsetY += drag.y
-                }
-            }
             .clip(CircleShape)
-            .background(Color(0xEE070709))
-            .clickable { onTapOpenFullMap() }
+            .background(Color(0xFF050505))
     ) {
-        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
-
-        // Render our 3D black Opel Astra J right over the GPS puck inside the GTA circle.
-        if (styleReady) MapCar3DOverlay(mapRef, wallpaper = false, carSize = 44.dp)
+        // The one map: Astra Drive, the same 3D car, route and reports as the full map, seen from
+        // higher up. It is the same WebView as the home tile (AstraDrive hands it over), so there
+        // is never a second, different map next to it.
+        AstraDrivePanel(modifier = Modifier.fillMaxSize(), frame = "minimap")
 
         // Crisp circular GTA radar bezel + left/right blinker arc glow.
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1032,6 +908,20 @@ private fun GtaCircleMinimap(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
             )
         }
+
+        // On top of the map: the map itself takes no touches here. Tap = the full map, drag = move the circle.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        offsetX += drag.x
+                        offsetY += drag.y
+                    }
+                }
+                .clickable { onTapOpenFullMap() }
+        )
     }
 }
 

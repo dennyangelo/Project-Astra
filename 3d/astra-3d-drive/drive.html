@@ -8,8 +8,8 @@
 <style>
   :root { --red: #ff1a12; --glow: 0 0 18px rgba(255,26,18,.55); }
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: Roboto, "Segoe UI", Arial, sans-serif; color: #fff; -webkit-user-select: none; user-select: none; }
-  #map { position: absolute; inset: 0; }
-  #blur { position: absolute; inset: 0; pointer-events: none;
+  #map { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+  #blur { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none;
     -webkit-mask-image: radial-gradient(ellipse 62% 58% at 50% 62%, transparent 55%, #000 100%);
             mask-image: radial-gradient(ellipse 62% 58% at 50% 62%, transparent 55%, #000 100%); }
   .card { background: rgba(0,0,0,.82); border: 1px solid rgba(255,26,18,.55); box-shadow: var(--glow); border-radius: 22px; }
@@ -54,7 +54,7 @@
   #toast.on { opacity: 1; transform: translate(-50%, 0); }
   .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { display: none; }
   /* film transitions: a dip through black between the map and the engine's scenes */
-  #fade { position: absolute; inset: 0; z-index: 50; background: #000; opacity: 0; pointer-events: none; will-change: opacity; }
+  #fade { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 50; background: #000; opacity: 0; pointer-events: none; will-change: opacity; }
   #emergency, #toast { z-index: 60; }
   /* a climate change: the two temperatures, the fan and what is on, over the map for a few seconds */
   #climate { position: absolute; left: 50%; bottom: 90px; z-index: 61; display: flex; align-items: center; gap: 22px; padding: 14px 26px;
@@ -71,6 +71,10 @@
   #maneuver, #lanes, #search, #searchBtn, #bottom, #blur { transition: opacity .45s cubic-bezier(.4,0,.2,1); }
   body[data-studio="1"] #maneuver, body[data-studio="1"] #lanes, body[data-studio="1"] #search,
   body[data-studio="1"] #searchBtn, body[data-studio="1"] #bottom, body[data-studio="1"] #blur { opacity: 0; pointer-events: none; }
+  /* the GTA circle: only the map and the car */
+  body[data-frame="minimap"] #maneuver, body[data-frame="minimap"] #lanes, body[data-frame="minimap"] #search,
+  body[data-frame="minimap"] #searchBtn, body[data-frame="minimap"] #bottom, body[data-frame="minimap"] #toast,
+  body[data-frame="minimap"] #climate, body[data-frame="minimap"] #emergency, body[data-frame="minimap"] #sim { display: none !important; }
 </style>
 </head>
 <body data-view="follow" data-routing="0">

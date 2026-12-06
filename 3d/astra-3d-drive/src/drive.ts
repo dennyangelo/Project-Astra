@@ -114,6 +114,7 @@ let flying = false;
  * The style's own buildings go: Astra Drive draws its own extrusions ([addOwnLayers]).
  */
 function restyle(style: StyleSpecification): StyleSpecification {
+  const asphalt: any = ['match', ['get', 'class'], ['motorway', 'trunk'], '#1c0807', 'primary', '#190706', 'secondary', '#170706', '#140605'];
   const roadColor: any = ['match', ['get', 'class'],
     'motorway', '#ff1a12', 'trunk', '#e5170f', 'primary', '#d0160e', 'secondary', '#a8140d', 'tertiary', '#8a120c',
     'rail', '#3b2524', 'transit', '#3b2524', 'path', '#4a0e0a', '#6a120c'];
@@ -132,7 +133,15 @@ function restyle(style: StyleSpecification): StyleSpecification {
     } else if (layer.type === 'line') {
       if (src === 'waterway') p['line-color'] = '#0e3360';
       else if (src === 'transportation') {
-        p['line-color'] = /casing|outline/.test(id) ? '#1a0403' : roadColor;
+        const casing = /casing|outline/.test(id);
+        // dark asphalt with a red edge (the casing), like the road in the 3D scenes; far out, where
+        // a road is a thread, the thread itself is red
+        const wide = /path|rail|transit/.test(id);
+        p['line-color'] = wide ? roadColor : casing ? roadColor
+          : ['interpolate', ['linear'], ['zoom'], 14, roadColor, 16.5, asphalt];
+        if (casing) p['line-opacity'] = ['interpolate', ['linear'], ['zoom'], 12, 0.5, 17, 0.9];
+        // close in the roads are as wide as the 3D scenes' road: broad bands the car drives on
+        if (!/rail|transit|path|ferry|aerialway/.test(id)) p['line-width'] = roadWidth(casing ? 1.18 : 1);
         if (/tunnel/.test(id)) p['line-opacity'] = 0.45;
         delete p['line-pattern'];
       } else if (src === 'boundary') p['line-color'] = '#5c1915';
@@ -155,6 +164,20 @@ function restyle(style: StyleSpecification): StyleSpecification {
   // a low warm light from the side: walls and roofs part in shade, the city stands up in 3D
   style.light = { anchor: 'viewport', position: [1.4, 210, 55], color: '#ffd8d0', intensity: 0.55 };
   return style;
+}
+
+/**
+ * MapLibre's tiles are cut in a worker, which does not see the page's polyfills (build.mjs):
+ * the worker starts from a small script that runs them and then loads MapLibre's own.
+ */
+function polyfillWorker(): void {
+  const poly = (self as any).__ASTRA_POLY as string | undefined;
+  const ml = maplibregl as any;
+  const url = ml.getWorkerUrl?.() as string | undefined;
+  if (!poly || !url || !ml.setWorkerUrl) return;
+  const boot = new Blob([`${poly}
+importScripts(${JSON.stringify(url)});`], { type: 'text/javascript' });
+  ml.setWorkerUrl(URL.createObjectURL(boot));
 }
 
 /** The neon glow layer is drawn when the theme is neon or the map moves on the music. */
@@ -201,6 +224,18 @@ function pulseNeon(now: number): void {
   map.setPaintProperty('astra-neon-core', 'line-opacity', Math.min(1, target * 1.8));
 }
 
+/** Road width in pixels by class, from a thread at zoom 12 to a wide band at zoom 21. */
+function roadWidth(k: number): any {
+  const w = (motorway: number, primary: number, secondary: number, tertiary: number, minor: number, service: number) =>
+    ['match', ['get', 'class'], ['motorway', 'trunk'], motorway * k, 'primary', primary * k, 'secondary', secondary * k,
+      'tertiary', tertiary * k, ['minor', 'residential', 'living_street', 'unclassified'], minor * k, service * k];
+  return ['interpolate', ['exponential', 1.75], ['zoom'],
+    12, w(2.4, 1.8, 1.4, 1.1, 0.7, 0.4),
+    16, w(16, 12, 10, 8, 6, 3),
+    19, w(84, 64, 54, 46, 38, 20),
+    21, w(260, 200, 170, 150, 120, 64)];
+}
+
 /** The buildings' colour: 'astra' = dark red, brighter with height (the old map's), else one colour. */
 function buildingPaint(): any {
   return prefs.buildingColor === 'astra'
@@ -227,12 +262,12 @@ function addOwnLayers(): void {
   // route: a soft wide glow under a crisp core
   map.addSource('route', { type: 'geojson', data: emptyFc(), lineMetrics: true });
   map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 8, 19, 46], 'line-opacity': 0.22, 'line-blur': 10 } }, beforeLabels);
+    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 8, 19, 46, 21, 120], 'line-opacity': 0.22, 'line-blur': 10 } }, beforeLabels);
   map.addLayer({ id: 'route-core', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2.5, 19, 14], 'line-opacity': 0.95 } }, beforeLabels);
+    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2.5, 19, 16, 21, 44], 'line-opacity': 0.95 } }, beforeLabels);
   // a white-hot centre: on a map of red roads the route still reads first
   map.addLayer({ id: 'route-heart', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#ffd9d4', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 0.8, 19, 4], 'line-opacity': 0.85, 'line-blur': 0.6 } }, beforeLabels);
+    paint: { 'line-color': '#ffd9d4', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 0.8, 19, 4, 21, 9], 'line-opacity': 0.85, 'line-blur': 0.6 } }, beforeLabels);
 
   // neon: every street a lit tube (a thin bright core in a glow), under the route; it is also
   // what pulses on the music. Two line layers: two draws per tile.
@@ -310,6 +345,7 @@ async function startMap(): Promise<void> {
     log('style failed: ' + e);
     style = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] };
   }
+  polyfillWorker();
   map = new maplibregl.Map({
     container: 'map',
     style,
@@ -454,22 +490,32 @@ function frame(now: number): void {
 }
 
 /** Chase camera: behind the car, lagging a little in rotation, zooming out with speed. */
+/** Where the map is shown: 'full' (the tile, the media stage) or 'minimap' (the GTA circle). */
+let frameKind: 'full' | 'minimap' = 'full';
+/** The car's place on screen: 0.5 = in the lower third (full), 0 = in the middle (the circle). */
+let padFrac = 0.5;
+
 function followCamera(dt: number): void {
   if (!car.pos) return;
   const v = car.speed;
-  const zoomTarget = stopped ? prefs.zoomSlow + 0.5 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast);
-  const pitchTarget = stopped ? prefs.pitch - 6 : prefs.pitch;
+  const mini = frameKind === 'minimap';
+  // the circle looks down from higher up, like a game's minimap: the car in the middle, the
+  // streets around it; same smoothing, so going from one to the other is a camera move
+  const zoomTarget = mini ? 17.7 - Math.min(1, v / 30) * 0.6
+    : stopped ? prefs.zoomSlow + 0.5 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast);
+  const pitchTarget = mini ? 38 : stopped ? prefs.pitch - 6 : prefs.pitch;
+  padFrac += ((mini ? 0 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.6));
   camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
   camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.9));
   camBearing = (camBearing + angleDiff(camBearing, car.heading) * (1 - Math.exp(-dt / 0.55)) + 360) % 360;
   // the car sits low on the screen (the map's focal point is pushed down with padding), and the
   // camera looks a little further ahead the faster it goes
-  const ahead = Math.min(1, v / 30) * 18;
+  const ahead = mini ? 0 : Math.min(1, v / 30) * 18;
   camOffsetM += (ahead - camOffsetM) * (1 - Math.exp(-dt / 0.8));
   const center = offset(car.pos, camBearing, camOffsetM);
   const h = map.getContainer().clientHeight;
   // the car in the lower third, the road ahead filling the screen
-  map.jumpTo({ center, zoom: camZoom, bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * 0.5), bottom: 0, left: 0, right: 0 } });
+  map.jumpTo({ center, zoom: camZoom, bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } });
 }
 
 function setView(next: View): void {
@@ -536,7 +582,112 @@ async function routeTo(to: LngLat, label: string): Promise<void> {
 }
 
 /** A route from Astra (or Valhalla here): the line and its OSRM-style steps. */
+// ---- tiles ahead of time ----------------------------------------------------------------------
+// The map server's tiles stop at zoom 14 (one tile ~1.5 km here); the map draws closer zooms from
+// them. Asked once ahead of time they are on the unit's disk (DriveTileCache.kt), so the road is
+// there before the car is, and without internet too.
+const prefetched = new Set<string>();
+const prefetchQueue: string[] = [];
+let prefetchRunning = 0;
+
+function tileUrls(): string | undefined {
+  const src = Object.entries(map?.getStyle()?.sources ?? {}).find(([, s]) => (s as any).type === 'vector')?.[0];
+  return src ? ((map.getSource(src) as any)?.tiles?.[0] as string | undefined) : undefined;
+}
+
+function tileOf(p: LngLat, z: number): [number, number] {
+  const n = 2 ** z;
+  const x = Math.floor(((p[0] + 180) / 360) * n);
+  const r = (p[1] * Math.PI) / 180;
+  const y = Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n);
+  return [x, y];
+}
+
+function wantTile(z: number, x: number, y: number): void {
+  const tpl = tileUrls();
+  if (!tpl) return;
+  const key = `${z}/${x}/${y}`;
+  if (prefetched.has(key)) return;
+  prefetched.add(key);
+  prefetchQueue.push(tpl.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)));
+  pumpPrefetch();
+}
+
+function pumpPrefetch(): void {
+  // three at a time, so what the map itself asks for is never stuck behind it
+  while (prefetchRunning < 3 && prefetchQueue.length) {
+    const url = prefetchQueue.shift()!;
+    prefetchRunning++;
+    fetch(url).catch(() => undefined).finally(() => { prefetchRunning--; pumpPrefetch(); });
+  }
+}
+
+/** Around a point: the zoom-14 tiles in a square of (2r+1)², and the coarser ones above it. */
+function prefetchAround(p: LngLat, r = 1): void {
+  const [x, y] = tileOf(p, 14);
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) wantTile(14, x + dx, y + dy);
+  for (const z of [10, 12]) { const [tx, ty] = tileOf(p, z); wantTile(z, tx, ty); }
+}
+
+/** Along a route: every zoom-14 tile it crosses (and their neighbours for the first 15 km). */
+function prefetchRoute(line: LngLat[]): void {
+  let walked = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (i > 0) walked += distanceM(line[i - 1], line[i]);
+    prefetchAround(line[i], walked < 15_000 ? 1 : 0);
+  }
+}
+
+let lastPrefetchTile = '';
+
+/**
+ * Without a route: the car onto the road it is on. The roads drawn around the car (the map's own
+ * line layers) are searched for the nearest stretch going the car's way: within 15 m and 40°,
+ * nearer and straighter wins. A side street that crosses at an angle never wins, a parallel
+ * service road only when it is really closer.
+ */
+function snapToRoad(p: LngLat, heading: number | null): { p: LngLat; bearing: number } | null {
+  if (!map?.isStyleLoaded()) return null;
+  const pt = map.project(p as any);
+  const box: [[number, number], [number, number]] = [[pt.x - 40, pt.y - 40], [pt.x + 40, pt.y + 40]];
+  const roads = map.queryRenderedFeatures(box).filter((f) => (f as any).sourceLayer === 'transportation'
+    && f.geometry.type.endsWith('LineString') && !/rail|transit|path|ferry/.test(String(f.properties?.class)));
+  let best: { p: LngLat; bearing: number; cost: number } | null = null;
+  for (const f of roads) {
+    const lines: number[][][] = f.geometry.type === 'LineString' ? [(f.geometry as any).coordinates] : (f.geometry as any).coordinates;
+    for (const line of lines) {
+      for (let i = 1; i < line.length; i++) {
+        const a = line[i - 1] as LngLat, b = line[i] as LngLat;
+        const q = closestOnSegment(p, a, b);
+        const d = distanceM(p, q);
+        if (d > 15) continue;
+        let brg = bearingDeg(a, b);
+        if (heading != null) {
+          // a road goes both ways: the direction closest to the car's
+          if (Math.abs(angleDiff(heading, brg)) > 90) brg = (brg + 180) % 360;
+          const off = Math.abs(angleDiff(heading, brg));
+          if (off > 40) continue;
+          const cost = d + off * 0.25;
+          if (!best || cost < best.cost) best = { p: q, bearing: brg, cost };
+        } else if (!best || d < best.cost) best = { p: q, bearing: brg, cost: d };
+      }
+    }
+  }
+  return best ? { p: best.p, bearing: best.bearing } : null;
+}
+
+/** The point of segment a–b nearest p (flat, fine over a few metres). */
+function closestOnSegment(p: LngLat, a: LngLat, b: LngLat): LngLat {
+  const k = Math.cos((p[1] * Math.PI) / 180);
+  const ax = a[0] * k, ay = a[1], bx = b[0] * k, by = b[1], px = p[0] * k, py = p[1];
+  const dx = bx - ax, dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+  return [(ax + dx * t) / k, ay + dy * t];
+}
+
 function setRoute(line: LngLat[], osrmSteps: any[]): void {
+  if (line.length > 1) prefetchRoute(line);
   route = new RouteLine(line);
   alongM = 0;
   let cum = 0;
@@ -1047,15 +1198,24 @@ const AstraDrive = {
   /** A GPS fix: degrees, degrees clockwise from north (or null), m/s. */
   location(lat: number, lon: number, heading: number | null, speed: number) {
     let p: LngLat = [lon, lat];
+    // a new tile under the car: the ones around it, before the camera turns there
+    const t = tileOf(p, 14).join('/');
+    if (t !== lastPrefetchTile && map?.isStyleLoaded()) { lastPrefetchTile = t; prefetchAround(p, 1); }
     let h = heading;
     // Waze/Maps route map-matching: snap gently onto active route when within 18m
     if (route && (speed > 1.2 || !car.pos)) {
       const m = route.project(p, Math.max(0, alongM - 30));
       const snap = route.at(m);
       if (distanceM(p, snap.p) <= 18) {
-        p = [p[0] + (snap.p[0] - p[0]) * 0.65, p[1] + (snap.p[1] - p[1]) * 0.65];
+        // on the route and going its way: on it, not next to it (close in, 5 m off is the next street)
+        const along = h == null || Math.abs(angleDiff(h, snap.bearing)) < 45;
+        const k = along ? 1 : 0.65;
+        p = [p[0] + (snap.p[0] - p[0]) * k, p[1] + (snap.p[1] - p[1]) * k];
         if (speed > 2.0) h = snap.bearing;
       }
+    } else if (speed > 1.2) {
+      const r = snapToRoad(p, h);
+      if (r) { p = r.p; if (speed > 2.0) h = r.bearing; }
     }
     car.pushFix(p, h, speed);
   },
@@ -1080,6 +1240,14 @@ const AstraDrive = {
       car.inputs.hazard = false;
     }
     if ('sim' in c) document.body.dataset.sim = c.sim ? '1' : '0';
+  },
+  /** 'full' or 'minimap': the same map, shown in the GTA circle without its buttons and cards. */
+  frame(kind: string) {
+    const next = kind === 'minimap' ? 'minimap' : 'full';
+    if (next === frameKind) return;
+    frameKind = next;
+    document.body.dataset.frame = next;
+    if (next === 'minimap') setView('follow');
   },
   music(beat: number) { car.inputs.musicBeat = Math.max(0, Math.min(1, beat)); },
   view(v: View) { setView(v); },

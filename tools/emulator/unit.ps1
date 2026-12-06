@@ -254,7 +254,7 @@ function Start-UnitEmulator {
     }
     if (-not (Test-Path (Join-Path $env:USERPROFILE ".android\avd\$Avd.avd"))) { New-UnitAvd }
 
-    $arguments = @('-avd', $Avd, '-gpu', 'host', '-no-boot-anim', '-netdelay', 'none', '-netspeed', 'full')
+    $arguments = @('-avd', $Avd, '-gpu', 'host', '-feature', 'GLESDynamicVersion', '-no-boot-anim', '-netdelay', 'none', '-netspeed', 'full')
     $arguments += @('-memory', "$Memory")
     if ($Cold) { $arguments += '-no-snapshot-load' }
     if ($Wipe) { $arguments += '-wipe-data' }

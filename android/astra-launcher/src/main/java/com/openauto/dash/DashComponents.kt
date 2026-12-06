@@ -377,7 +377,11 @@ internal fun gles3(version: String?): Boolean = (version?.trim()?.toIntOrNull() 
  */
 internal val gpuOk: Boolean get() = !SafeMode.on && gpuCapable
 
-private val gpuCapable: Boolean by lazy { !isEmulator && gles3(SysProps.getOrNull("ro.opengles.version")) }
+// The emulator counts when it hands the host's GPU through with GLES 3 (unit.ps1 starts it with
+// -gpu host -feature GLESDynamicVersion: ro.opengles.version 196609); on its software GL it does not.
+private val gpuCapable: Boolean by lazy {
+    gles3(SysProps.getOrNull("ro.opengles.version")) && (!isEmulator || SysProps.getOrNull("ro.kernel.qemu.gles") == "1")
+}
 
 /**
  * Grab bar between the Maps dock and the dashboard pages. Drags report pixel

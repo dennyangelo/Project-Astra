@@ -813,9 +813,8 @@ internal fun TileContent(
             ) {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 remember { AstraDrive.load(ctx) }
-                val drive by AstraDrive.enabled.collectAsState()
-                if (drive) AstraDrivePanel(modifier = Modifier.fillMaxSize())
-                else MapLibrePanel(modifier = Modifier.fillMaxSize())
+                // one map everywhere: Astra Drive (the same WebView moves to the media stage and the GTA circle)
+                AstraDrivePanel(modifier = Modifier.fillMaxSize())
                 // Google Maps / Waze next turn, floated over the MapLibre map.
                 val nav by NavDirections.state.collectAsState()
                 if (nav.active) {
