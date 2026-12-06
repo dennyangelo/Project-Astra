@@ -1,0 +1,1 @@
+<permissions><privapp-permissions package="com.openauto.dash"><permission name="android.permission.BIND_APPWIDGET"/><permission name="android.permission.WRITE_SECURE_SETTINGS"/><permission name="android.permission.READ_LOGS"/></privapp-permissions></permissions>

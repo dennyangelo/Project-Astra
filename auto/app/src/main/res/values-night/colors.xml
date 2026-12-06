@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="setting_background_color">#020203</color>
+    <color name="primary_dark">#020203</color>
+    <color name="divider_color">#1FFFFFFF</color>
+    <color name="adaptive_text_color">#FFFFFF</color>
+    <color name="text_primary">#f7f7f7</color>
+    <color name="splash_background">#020203</color>
+    <color name="splash_text_revived">#FF0000</color>
+    <color name="onb_audio_card">#0A0A0E</color>
+    <color name="onb_audio_option">#08080B</color>
+    <color name="onb_audio_option_selected">#1C0606</color>
+    <color name="onb_audio_chip_bg">#240808</color>
+    <color name="onb_audio_chip_text">#FF2A2A</color>
+
+    <color name="md_surface">#020203</color>
+    <color name="md_surface_container">#08080B</color>
+    <color name="md_surface_container_high">#0E0E13</color>
+    <color name="md_surface_container_highest">#15151C</color>
+    <color name="md_on_surface">#FFFFFF</color>
+    <color name="md_on_surface_variant">#9AA1AB</color>
+    <color name="md_outline">#33333D</color>
+    <color name="md_outline_variant">#1A1A22</color>
+    <color name="md_primary">#FF0000</color>
+    <color name="md_on_primary">#FFFFFF</color>
+    <color name="md_secondary_container">#240606</color>
+    <color name="md_on_secondary_container">#FFFFFF</color>
+
+    <!-- Home screen at night: neutral surfaces, the connection color only as an accent. -->
+    <color name="home_panel">#040406</color>
+    <color name="home_panel_stroke">#16161C</color>
+    <color name="home_tile">#0A0A0E</color>
+    <color name="home_tile_pressed">#16161C</color>
+    <color name="home_tile_stroke">#16161C</color>
+    <color name="home_slot_stroke">#24242C</color>
+    <color name="home_text">#FFFFFF</color>
+    <color name="home_text_muted">#8A8F99</color>
+    <color name="home_apps_tile">#0A0A0E</color>
+    <color name="home_apps_tile_pressed">#16161C</color>
+    <color name="home_apps_icon">#FF0000</color>
+    <color name="home_usb">#CC0000</color>
+    <color name="home_wifi">#FF0000</color>
+    <color name="home_self">#990000</color>
+    <color name="home_monochrome">#9AA1AB</color>
+    <color name="home_countdown_ring">#66FF0000</color>
+</resources>

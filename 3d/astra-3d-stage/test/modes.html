@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Astra Stage Modes Test (ENGINE_API = 2)</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 100%; height: 100%; background: #050608; color: #f8fafc;
+        font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column;
+      }
+      .toolbar {
+        display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px;
+        background: #0d1016; border-bottom: 1px solid #1e2430; align-items: center;
+      }
+      button {
+        background: #1a202c; color: #e2e8f0; border: 1px solid #2d3748;
+        padding: 5px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
+      }
+      button.active { background: #dc2626; border-color: #ef4444; color: #fff; }
+      .viewport {
+        flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden;
+      }
+      #backdrop {
+        width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+      }
+      #backdrop.portrait #stage-card {
+        width: 384px; height: 512px; border: 1px solid #334155; border-radius: 14px; overflow: hidden;
+      }
+      #stage-card { width: 100%; height: 100%; position: relative; }
+      #canvas-wrap { width: 100%; height: 100%; }
+      #stage-pills { position: absolute; bottom: 10px; left: 0; right: 0; display: flex; justify-content: center; gap: 6px; }
+      #stage-pills.hidden { display: none; }
+      #status { margin-left: auto; font-size: 12px; color: #94a3b8; }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <button onclick="runMode('idle')">idle</button>
+      <button onclick="runMode('nav_drive')">nav_drive</button>
+      <button onclick="runMode('stoplight')">stoplight</button>
+      <button onclick="runMode('emergency')">emergency</button>
+      <button onclick="runMode('shutdown')">shutdown</button>
+      <button onclick="runMode('interieur')">interieur</button>
+      <button onclick="runMode('deuren', { doors: [1,0,0,0,0,1] })">deuren</button>
+      <button onclick="runMode('gordels', { seats: [1,0,0,0,0] })">gordels</button>
+      <button onclick="runMode('signaal', { pdc: [1,2,3,2,3,1,1] })">signaal</button>
+      <button onclick="runMode('rearcam', { rearcam: [-180,0,0,0,1,2,1,0,1,1,1,0,1] })">rearcam</button>
+      <button onclick="runMode('showcase')">showcase</button>
+      <button onclick="togglePortrait()">768×1024 Portrait</button>
+      <button onclick="startCycle()">Cycle + Interrupt</button>
+      <span id="status">Ready</span>
+    </div>
+    <div class="viewport">
+      <div id="backdrop" class="open portrait">
+        <div id="stage-card" class="card">
+          <div id="canvas-wrap"></div>
+          <div id="stage-pills" class="footer hidden"></div>
+        </div>
+      </div>
+    </div>
+    <script src="../../07_Source/Astra/android/astra-launcher/src/main/assets/astra3d/stage.js"></script>
+    <script>
+      const statusEl = document.getElementById('status');
+      function runMode(name, args) {
+        statusEl.textContent = 'Mode: ' + name;
+        window.__mode(name, args || {});
+      }
+      function togglePortrait() {
+        document.getElementById('backdrop').classList.toggle('portrait');
+        window.dispatchEvent(new Event('resize'));
+      }
+      function startCycle() {
+        const seq = [
+          ['idle', {}],
+          ['nav_drive', { state: { speedKmh: 65, headlightMode: 'low', musicBeat: 0.7, musicEnergy: 0.8 } }],
+          ['deuren', { doors: [1, 0, 0, 0, 0, 1] }],
+          ['gordels', { seats: [1, 0, 0, 0, 0] }],
+          ['stoplight', { state: { speedKmh: 0, brake: true, stoplightGreen: false } }],
+          ['emergency', { state: { speedKmh: 35, turn: 'right' } }],
+          ['signaal', { pdc: [1, 2, 3, 2, 3, 1, 1] }],
+          ['rearcam', { rearcam: [-180, 0, 0, 0, 1, 2, 1, 0, 1, 1, 1, 0, 1] }],
+          ['interieur', {}],
+          ['shutdown', { state: { ignition: false } }],
+        ];
+        let idx = 0;
+        function next() {
+          const [m, a] = seq[idx % seq.length];
+          runMode(m, a);
+          idx++;
+          // Interrupt deuren -> gordels mid-transition at 450ms to verify C1 continuity
+          const delay = m === 'deuren' ? 450 : 2200;
+          setTimeout(next, delay);
+        }
+        next();
+      }
+      const q = new URLSearchParams(location.search);
+      if (q.get('portrait') === '0') togglePortrait();
+      if (q.get('mode')) runMode(q.get('mode'));
+      if (q.get('cycle') === '1') startCycle();
+    </script>
+  </body>
+</html>

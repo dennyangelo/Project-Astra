@@ -1,0 +1,1110 @@
+// Astra Drive: the head unit's close-in 3D navigation.
+//
+//   MapLibre GL JS (OpenFreeMap vector tiles, restyled OLED black / Astra red, dark extruded
+//   buildings) with the real Astra J drawn in the same WebGL context ([AstraCarLayer]).
+//   A chase camera follows the car frame by frame; every change of view is an eased camera
+//   move, never a cut. The destination's building is lifted out in red with its house number.
+//
+// Inputs come from Astra (Kotlin) through window.AstraDrive.* (see the Bridge section), or from
+// the built-in simulator (?sim=1) when the page runs in a desktop browser.
+import maplibregl, { Map as MlMap, GeoJSONSource, StyleSpecification } from 'maplibre-gl';
+import * as THREE from 'three';
+import { AstraCarLayer } from './carLayer';
+import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset } from './geo';
+import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, streetLamp, trafficLight, updateEmergencyGuide } from './scenery';
+
+// ---------------------------------------------------------------------------------------------
+// Settings (all adjustable from Astra's settings through AstraDrive.setPrefs)
+
+export interface DrivePrefs {
+  styleUrl: string;
+  /**
+   * Sharpness: pixels rendered per screen pixel (supersampling). The unit's 160 dpi screen at 1.0
+   * shows every edge as a stair; 1.5 renders 2.25× the pixels and the map reads like a vector drawing.
+   * Lowered by itself in 0.25 steps when the frame rate drops below 55 ([adaptQuality]).
+   */
+  quality: number;
+  /** 0..1 edge motion blur while driving; 0 = off. */
+  motionBlur: number;
+  /** Camera move length for view changes, ms (scaled per move). */
+  transitionMs: number;
+  /** Camera pitch while driving, degrees. */
+  pitch: number;
+  /** Zoom at walking pace; it eases out towards [zoomFast] at motorway speed. */
+  zoomSlow: number;
+  zoomFast: number;
+  buildingColor: string;
+  routeColor: string;
+  showReports: boolean;
+  trafficLights: boolean;
+  emergencyGuide: boolean;
+  plate: string;
+  paint: string;
+  carScale: number;
+  musicLights: number;
+  /** 'astra' = the red map; 'neon' = every bigger road glows. */
+  mapTheme: string;
+  /** 0..1: the roads' glow pulses on the bass of what is playing (also on the plain map); 0 = off. */
+  mapMusic: number;
+  /** 'auto' = solar altitude + headlights; or fixed 'day' | 'dusk' | 'night'. */
+  ambientMode: 'auto' | Ambient;
+  language: string;
+  valhallaUrl: string;
+  photonUrl: string;
+}
+
+const prefs: DrivePrefs = {
+  styleUrl: 'https://tiles.openfreemap.org/styles/dark',
+  quality: 1.5,
+  motionBlur: 0.35,
+  transitionMs: 1600,
+  pitch: 66,
+  zoomSlow: 20.5,
+  zoomFast: 19.5,
+  buildingColor: 'astra',
+  routeColor: '#ff1a12',
+  showReports: true,
+  trafficLights: true,
+  emergencyGuide: true,
+  plate: 'MAXIMUS',
+  paint: '#0d1016',
+  carScale: 2.2,
+  musicLights: 0.7,
+  mapTheme: 'astra',
+  mapMusic: 0,
+  ambientMode: 'auto',
+  language: 'nl',
+  valhallaUrl: 'https://valhalla1.openstreetmap.de/route',
+  photonUrl: 'https://photon.komoot.io/api/',
+};
+
+// ---------------------------------------------------------------------------------------------
+// Host (Kotlin) interface, when the page runs inside Astra's WebView
+
+interface Host {
+  ready?(): void;
+  navigate?(lat: number, lon: number, label: string): boolean;
+  stop?(): void;
+  log?(msg: string): void;
+  keyboard?(show: boolean): void;
+  /** Places for [query] near lat/lon; answers through AstraDrive.searchResults(id, json). */
+  search?(id: number, query: string, lat: number, lon: number): void;
+}
+const host: Host = (window as any).AstraDriveHost ?? {};
+const log = (msg: string) => { try { host.log?.(msg); } catch { /* */ } console.log('[drive]', msg); };
+
+// ---------------------------------------------------------------------------------------------
+// Map
+
+const params = new URLSearchParams(location.search);
+const car = new AstraCarLayer();
+let map: MlMap;
+
+type View = 'follow' | 'overview' | 'destination' | 'free';
+let view: View = 'follow';
+let camBearing = 0;
+let camZoom = prefs.zoomSlow;
+let camPitch = prefs.pitch;
+let camOffsetM = 0;
+let flying = false;
+
+/**
+ * Astra's red map (the same look as AstraMapLook on the old map): black ground, every road a
+ * shade of Astra red (the bigger, the brighter), labels warm white, only water stays blue.
+ * The style's own buildings go: Astra Drive draws its own extrusions ([addOwnLayers]).
+ */
+function restyle(style: StyleSpecification): StyleSpecification {
+  const roadColor: any = ['match', ['get', 'class'],
+    'motorway', '#ff1a12', 'trunk', '#e5170f', 'primary', '#d0160e', 'secondary', '#a8140d', 'tertiary', '#8a120c',
+    'rail', '#3b2524', 'transit', '#3b2524', 'path', '#4a0e0a', '#6a120c'];
+  for (const layer of style.layers) {
+    const id = layer.id;
+    const src = (layer as any)['source-layer'] as string | undefined;
+    const p = ((layer as any).paint ??= {});
+    if (layer.type === 'background') p['background-color'] = '#070404';
+    else if (layer.type === 'fill') {
+      if (src === 'building') (layer as any).layout = { ...(layer as any).layout, visibility: 'none' };
+      else p['fill-color'] = src === 'water' ? '#0a2747' : src === 'park' ? '#120707' : src === 'landcover' ? '#0f0606'
+        : src === 'landuse' ? '#100606' : src === 'aeroway' ? '#1a0a09' : '#0b0505';
+      if (src === 'water') p['fill-opacity'] = 1;
+      delete p['fill-pattern'];
+      delete p['fill-outline-color'];
+    } else if (layer.type === 'line') {
+      if (src === 'waterway') p['line-color'] = '#0e3360';
+      else if (src === 'transportation') {
+        p['line-color'] = /casing|outline/.test(id) ? '#1a0403' : roadColor;
+        if (/tunnel/.test(id)) p['line-opacity'] = 0.45;
+        delete p['line-pattern'];
+      } else if (src === 'boundary') p['line-color'] = '#5c1915';
+      else if (src === 'aeroway' || src === 'building') p['line-color'] = '#2a0e0c';
+    } else if (layer.type === 'symbol') {
+      const water = src === 'water_name' || src === 'waterway';
+      const road = src === 'transportation_name';
+      p['text-color'] = water ? '#6fa3e0' : road ? '#e2b8b4' : '#f3e9e8';
+      p['text-halo-color'] = '#000000';
+      p['text-halo-width'] = 1.4;
+      if (src === 'poi') p['icon-opacity'] = 0.55;
+      // close in, a street name every few metres is noise, and on the unit every label along a
+      // pitched road is re-placed each frame (measured: the one-way arrows alone cost ~10 fps)
+      if ((layer as any).layout?.['symbol-placement'] === 'line') (layer as any).layout = { ...(layer as any).layout, 'symbol-placement': 'line-center' };
+      if (/oneway/.test(id)) (layer as any).layout = { ...(layer as any).layout, visibility: 'none' };
+    } else if (layer.type === 'fill-extrusion') {
+      (layer as any).layout = { ...(layer as any).layout, visibility: 'none' };
+    }
+  }
+  // a low warm light from the side: walls and roofs part in shade, the city stands up in 3D
+  style.light = { anchor: 'viewport', position: [1.4, 210, 55], color: '#ffd8d0', intensity: 0.55 };
+  return style;
+}
+
+/** The neon glow layer is drawn when the theme is neon or the map moves on the music. */
+function neonVisible(): boolean { return prefs.mapTheme === 'neon' || prefs.mapMusic > 0.01; }
+/** The glow's resting strength: on in the neon theme, nothing on the plain map (it only pulses there). */
+function neonBase(): number { return prefs.mapTheme === 'neon' ? 0.5 : 0; }
+
+let neonShown = -1;
+let neonAt = 0;
+let lamps: { m: number; obj: THREE.Group; setBeat: (level: number) => void }[] = [];
+
+function rebuildRouteLamps(): void {
+  for (const l of lamps) car.remove(l.obj);
+  lamps = [];
+  if (!route || !neonVisible()) return;
+  const stepM = Math.max(48, route.length / 12);
+  let idx = 0;
+  for (let m = 24; m < route.length - 20 && lamps.length < 12; m += stepM) {
+    const a = route.at(m);
+    const side = idx % 2 === 0 ? 1 : -1;
+    const lamp = streetLamp();
+    lamp.group.rotation.y = ((a.bearing + (side > 0 ? 90 : -90)) * Math.PI) / 180;
+    car.placeAt(lamp.group, offset(a.p, (a.bearing + side * 90 + 360) % 360, 7.5), 0);
+    lamps.push({ m, obj: lamp.group, setBeat: lamp.setBeat });
+    idx++;
+  }
+}
+
+/**
+ * The road glow on the music: one paint update when the beat moved enough, at most ~15 a second
+ * (each update repaints the roads, not the tiles' layout), plus reactive neon streetlamps along the route.
+ */
+function pulseNeon(now: number): void {
+  if (!map.getLayer('astra-neon') || !neonVisible()) return;
+  const beat = (prefs.mapMusic > 0.01 || prefs.musicLights > 0.01)
+    ? car.inputs.musicBeat * Math.max(prefs.mapMusic, prefs.musicLights)
+    : 0;
+  for (let i = 0; i < lamps.length; i++) lamps[i].setBeat(beat);
+  const target = Math.min(0.95, neonBase() + beat * 0.6);
+  if (Math.abs(target - neonShown) < 0.04 || now - neonAt < 66) return;
+  neonShown = target;
+  neonAt = now;
+  map.setPaintProperty('astra-neon', 'line-opacity', target);
+  map.setPaintProperty('astra-neon-core', 'line-opacity', Math.min(1, target * 1.8));
+}
+
+/** The buildings' colour: 'astra' = dark red, brighter with height (the old map's), else one colour. */
+function buildingPaint(): any {
+  return prefs.buildingColor === 'astra'
+    ? ['interpolate', ['linear'], ['to-number', ['coalesce', ['get', 'render_height'], 0]], 0, '#160605', 30, '#2a0a08', 120, '#4e120d']
+    : prefs.buildingColor;
+}
+
+/**
+ * Where our layers go: above every road, under the labels drawn over the roads. Not simply the
+ * first symbol layer: in this style the water names come before the roads, and the route under
+ * the roads was painted over by them.
+ */
+function firstSymbolLayer(): string | undefined {
+  const layers = map.getStyle().layers;
+  let lastLine = -1;
+  layers.forEach((l, i) => { if (l.type === 'line' || l.type === 'fill') lastLine = i; });
+  return layers.find((l, i) => i > lastLine && l.type === 'symbol')?.id;
+}
+
+function addOwnLayers(): void {
+  const vector = Object.entries(map.getStyle().sources).find(([, s]) => (s as any).type === 'vector')?.[0] ?? 'openmaptiles';
+  const beforeLabels = firstSymbolLayer();
+
+  // route: a soft wide glow under a crisp core
+  map.addSource('route', { type: 'geojson', data: emptyFc(), lineMetrics: true });
+  map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 8, 19, 46], 'line-opacity': 0.22, 'line-blur': 10 } }, beforeLabels);
+  map.addLayer({ id: 'route-core', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2.5, 19, 14], 'line-opacity': 0.95 } }, beforeLabels);
+  // a white-hot centre: on a map of red roads the route still reads first
+  map.addLayer({ id: 'route-heart', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#ffd9d4', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 0.8, 19, 4], 'line-opacity': 0.85, 'line-blur': 0.6 } }, beforeLabels);
+
+  // neon: every street a lit tube (a thin bright core in a glow), under the route; it is also
+  // what pulses on the music. Two line layers: two draws per tile.
+  const neonRoads: any = ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'], true, false];
+  const neonLayout: any = { 'line-cap': 'round', 'line-join': 'round', visibility: neonVisible() ? 'visible' : 'none' };
+  map.addLayer({
+    id: 'astra-neon', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 12, filter: neonRoads, layout: neonLayout,
+    paint: {
+      'line-color': '#ff2416',
+      'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 5, 19, 22, 21, 44],
+      'line-blur': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 3, 19, 12, 21, 24],
+      'line-opacity': neonBase(),
+    },
+  }, 'route-glow');
+  map.addLayer({
+    id: 'astra-neon-core', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 12, filter: neonRoads, layout: neonLayout,
+    paint: {
+      'line-color': '#ff7062',
+      'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 0.8, 19, 2.6, 21, 4.5],
+      'line-blur': 0.8,
+      'line-opacity': Math.min(1, neonBase() * 1.8),
+    },
+  }, 'route-glow');
+
+  // every building dark, the destination red
+  map.addLayer({
+    id: 'astra-buildings', type: 'fill-extrusion', source: vector, 'source-layer': 'building', minzoom: 13.5,
+    paint: {
+      'fill-extrusion-color': buildingPaint(),
+      // close in, the chase camera is ~20 m up: full-height blocks would stand in front of the car
+      // as walls (and the camera inside them in narrow streets). Low-rise there; the arrival and
+      // overview shots (zoom <= 18.6) keep real heights.
+      'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'],
+        18.6, ['coalesce', ['get', 'render_height'], 8],
+        19.6, ['min', ['*', ['coalesce', ['get', 'render_height'], 8], 0.45], 11]],
+      'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'],
+        18.6, ['coalesce', ['get', 'render_min_height'], 0],
+        19.6, ['min', ['*', ['coalesce', ['get', 'render_min_height'], 0], 0.45], 11]],
+      'fill-extrusion-opacity': 0.94,
+      'fill-extrusion-vertical-gradient': true,
+    },
+  }, beforeLabels);
+  map.addSource('dest-building', { type: 'geojson', data: emptyFc() });
+  map.addLayer({
+    id: 'dest-building', type: 'fill-extrusion', source: 'dest-building',
+    paint: {
+      'fill-extrusion-color': '#ff1a12',
+      // as low as its neighbours while driving close in; real height in the arrival shot
+      'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 18.6, ['+', ['get', 'h'], 0.4], 19.6, ['+', ['min', ['*', ['get', 'h'], 0.45], 11], 0.4]],
+      'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 18.6, ['get', 'b'], 19.6, ['min', ['*', ['get', 'b'], 0.45], 11]],
+      'fill-extrusion-opacity': 0.92,
+    },
+  }, beforeLabels);
+
+  // reports as flat rings on the road (the 3D columns ride in the car layer)
+  map.addSource('reports', { type: 'geojson', data: emptyFc() });
+  map.addLayer({ id: 'reports-dot', type: 'circle', source: 'reports',
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4, 19, 14], 'circle-color': ['get', 'color'], 'circle-opacity': 0.9, 'circle-stroke-width': 2, 'circle-stroke-color': '#000' } });
+  map.addLayer({ id: 'reports-label', type: 'symbol', source: 'reports', minzoom: 14,
+    layout: { 'text-field': ['get', 'label'], 'text-size': 13, 'text-offset': [0, 1.6], 'text-font': ['Noto Sans Bold'] },
+    paint: { 'text-color': '#ffffff', 'text-halo-color': '#000', 'text-halo-width': 1.6 } });
+
+  // the veil: fades the map to black around the car (the car layer draws over it) for a scene
+  map.addLayer({ id: 'veil', type: 'background', paint: { 'background-color': '#000000', 'background-opacity': 0 } });
+  map.addLayer(car);
+}
+
+function emptyFc(): GeoJSON.FeatureCollection { return { type: 'FeatureCollection', features: [] }; }
+
+async function startMap(): Promise<void> {
+  let style: StyleSpecification;
+  try {
+    style = restyle(await (await fetch(prefs.styleUrl)).json());
+  } catch (e) {
+    log('style failed: ' + e);
+    style = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] };
+  }
+  map = new maplibregl.Map({
+    container: 'map',
+    style,
+    center: [4.9, 52.37],
+    zoom: 16,
+    pitch: prefs.pitch,
+    bearing: 0,
+    pixelRatio: pixelRatio(),
+    canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
+    attributionControl: false,
+    maxPitch: 80,
+    fadeDuration: 0,
+  });
+  (window as any).__map = map; // for DevTools on the unit
+  (window as any).__car = car;
+  map.on('load', () => {
+    // test pages: ?theme=neon&mapmusic=1 (with ?sim=1 a made-up beat)
+    if (params.get('theme')) prefs.mapTheme = params.get('theme')!;
+    if (params.get('mapmusic')) prefs.mapMusic = Number(params.get('mapmusic'));
+    addOwnLayers();
+    if (params.get('debug') === '1') {
+      map.setLayoutProperty('astra-buildings', 'visibility', 'none');
+      prefs.pitch = Number(params.get('pitch') ?? 45); prefs.zoomSlow = prefs.zoomFast = Number(params.get('zoom') ?? 20);
+    }
+    requestAnimationFrame(frame);
+    host.ready?.();
+    log('map ready');
+    if (params.get('sim') === '1') startSim();
+    if (params.get('mapmusic')) setInterval(() => { car.inputs.musicBeat = Math.random() < 0.3 ? 0.9 : 0.1; }, 230);
+  });
+  // a finger on the map frees the camera; the "recentre" pill brings it back
+  map.on('dragstart', () => setView('free'));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Frame loop: the car's pose, then the camera, then the map renders both in one pass
+
+let lastNow = 0;
+/** Frame times of the last 5 s, logged to Astra (logcat AstraDrive) to see what the unit's GPU makes of it. */
+const perf = { start: 0, frames: 0, slow: 0, worst: 0 };
+/** The sharpness actually used: [DrivePrefs.quality], lowered while the GPU can't hold 60 fps. */
+let qualityNow = prefs.quality;
+let qualityChangedAt = 0;
+function pixelRatio(): number { return (window.devicePixelRatio || 1) * qualityNow; }
+
+function adaptQuality(now: number, fps: number): void {
+  if (!map || document.hidden || flying || now - qualityChangedAt < 15000) return;
+  let next = qualityNow;
+  if (fps < 52 && qualityNow > 1) next = Math.max(1, qualityNow - 0.25);
+  else if (fps > 58.5 && qualityNow < prefs.quality) next = Math.min(prefs.quality, qualityNow + 0.25);
+  if (next === qualityNow) return;
+  log(`sharpness ${qualityNow} -> ${next} (fps ${fps.toFixed(1)})`);
+  qualityNow = next;
+  qualityChangedAt = now;
+  map.setPixelRatio(pixelRatio());
+}
+
+function measure(now: number, gapMs: number): void {
+  if (!perf.start) perf.start = now;
+  perf.frames++;
+  if (gapMs > 20) perf.slow++;
+  perf.worst = Math.max(perf.worst, gapMs);
+  if (now - perf.start < 5000) return;
+  const fps = (perf.frames * 1000) / (now - perf.start);
+  adaptQuality(now, fps);
+  log(`fps ${fps.toFixed(1)} slow>20ms ${perf.slow} worst ${perf.worst.toFixed(0)}ms dpr ${map.getPixelRatio().toFixed(2)} ${map.getCanvas().width}x${map.getCanvas().height} car ${car.stats.calls} calls ${Math.round(car.stats.triangles / 1000)}k tris`);
+  perf.start = now; perf.frames = 0; perf.slow = 0; perf.worst = 0;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Day, dusk and night: from the sun where the car is (and the headlights), for the map and the car
+
+export type Ambient = 'day' | 'dusk' | 'night';
+let ambient: Ambient | null = null;
+let ambientCheckedAt = -1e9;
+
+/** The sun's altitude above the horizon in degrees (a compact solar position, ±0.5°). */
+function sunAltitudeDeg(lat: number, lon: number, date: Date): number {
+  const rad = Math.PI / 180;
+  const d = date.getTime() / 86400000 - 10957.5; // days since J2000
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const q = 280.459 + 0.98564736 * d;
+  const l = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+  const e = (23.439 - 0.00000036 * d) * rad;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(l), Math.cos(l));
+  const dec = Math.asin(Math.sin(e) * Math.sin(l));
+  const gmst = (((18.697374558 + 24.06570982441908 * d) % 24) + 24) % 24;
+  const ha = (gmst * 15 + lon) * rad - ra;
+  return Math.asin(Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(ha)) / rad;
+}
+
+const AMBIENT_LOOK: Record<Ambient, { light: any; bg: string }> = {
+  // a low warm sun: walls and roofs part in light and shade
+  day: { light: { anchor: 'viewport', position: [1.4, 210, 55], color: '#ffe2d8', intensity: 0.6 }, bg: '#0a0505' },
+  // the sun on the horizon: amber, long and soft
+  dusk: { light: { anchor: 'viewport', position: [1.5, 250, 75], color: '#ffb08a', intensity: 0.45 }, bg: '#080404' },
+  // street lights: cool and dim, the route and the car's own lights carry the picture
+  night: { light: { anchor: 'viewport', position: [1.2, 180, 30], color: '#c8d2ff', intensity: 0.32 }, bg: '#050303' },
+};
+
+function updateAmbient(now: number, force = false): void {
+  if (!force && now - ambientCheckedAt < 30_000 && ambient) return;
+  ambientCheckedAt = now;
+  const p = car.pos ?? [map.getCenter().lng, map.getCenter().lat];
+  const alt = sunAltitudeDeg(p[1], p[0], new Date());
+  let next: Ambient;
+  if (prefs.ambientMode && prefs.ambientMode !== 'auto') {
+    next = prefs.ambientMode;
+  } else {
+    next = alt > 6 ? 'day' : alt > -6 ? 'dusk' : 'night';
+    // the driver put the headlights on: it is darker than the sun says (a tunnel, rain, a car park)
+    if (next === 'day' && car.inputs.headlights > 0.5) next = 'dusk';
+  }
+  if (next === ambient) return;
+  ambient = next;
+  const look = AMBIENT_LOOK[next];
+  map.setLight(look.light);
+  for (const l of map.getStyle().layers) if (l.type === 'background' && l.id !== 'veil') map.setPaintProperty(l.id, 'background-color', look.bg);
+  car.setAmbient(next);
+  log(`ambient ${next} (sun ${alt.toFixed(1)}°)`);
+}
+
+function frame(now: number): void {
+  const dt = lastNow ? Math.min(0.1, (now - lastNow) / 1000) : 1 / 60;
+  // a gap over 250 ms is the page coming back from hidden, not a slow frame
+  if (lastNow && now - lastNow < 250) measure(now, now - lastNow);
+  if (params.get('debugcam') === '1' && Math.floor(now / 1000) !== Math.floor(lastNow / 1000)) {
+    console.log(`[cam] z ${map.getZoom().toFixed(2)} p ${map.getPitch().toFixed(0)} camZ ${camZoom.toFixed(2)} fly ${flying} view ${view} studio ${car.studioMode} stopped ${stopped}`);
+  }
+  lastNow = now;
+  car.step(now);
+  updateGuidance(now);
+  if (car.pos && view === 'follow' && !flying) followCamera(dt);
+  if (destPlate) car.faceCamera(destPlate);
+  if (emergency) updateEmergencyGuide(emergency, now, emergencySide);
+  pulseDestination(now);
+  pulseNeon(now);
+  updateAmbient(now);
+  updateBlur();
+  map.triggerRepaint();
+  requestAnimationFrame(frame);
+}
+
+/** Chase camera: behind the car, lagging a little in rotation, zooming out with speed. */
+function followCamera(dt: number): void {
+  if (!car.pos) return;
+  const v = car.speed;
+  const zoomTarget = stopped ? prefs.zoomSlow + 0.5 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast);
+  const pitchTarget = stopped ? prefs.pitch - 6 : prefs.pitch;
+  camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
+  camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.9));
+  camBearing = (camBearing + angleDiff(camBearing, car.heading) * (1 - Math.exp(-dt / 0.55)) + 360) % 360;
+  // the car sits low on the screen (the map's focal point is pushed down with padding), and the
+  // camera looks a little further ahead the faster it goes
+  const ahead = Math.min(1, v / 30) * 18;
+  camOffsetM += (ahead - camOffsetM) * (1 - Math.exp(-dt / 0.8));
+  const center = offset(car.pos, camBearing, camOffsetM);
+  const h = map.getContainer().clientHeight;
+  // the car in the lower third, the road ahead filling the screen
+  map.jumpTo({ center, zoom: camZoom, bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * 0.5), bottom: 0, left: 0, right: 0 } });
+}
+
+function setView(next: View): void {
+  if (view === next) return;
+  view = next;
+  document.body.dataset.view = next;
+  document.getElementById('overview')!.textContent = next === 'overview' ? 'Focus' : 'Overzicht';
+  if (next === 'follow' && car.pos) {
+    // glide back behind the car, then the follow loop takes over
+    flying = true;
+    map.easeTo({
+      center: offset(car.pos, car.heading, 6), zoom: prefs.zoomSlow, bearing: car.heading, pitch: prefs.pitch,
+      duration: prefs.transitionMs, easing: easeInOutCubic,
+    });
+    map.once('moveend', () => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
+  }
+}
+
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+// ---------------------------------------------------------------------------------------------
+// Motion blur: a soft blur at the screen's edges that grows with speed (0 = off)
+
+const blurEl = () => document.getElementById('blur') as HTMLDivElement;
+function updateBlur(): void {
+  const el = blurEl();
+  const amount = view === 'follow' ? prefs.motionBlur * Math.min(1, car.speed / 28) : 0;
+  const px = Math.round(amount * 9 * 10) / 10;
+  if (el.dataset.px !== String(px)) {
+    el.dataset.px = String(px);
+    el.style.backdropFilter = px > 0.2 ? `blur(${px}px)` : 'none';
+    (el.style as any).webkitBackdropFilter = el.style.backdropFilter;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Route and guidance
+
+interface Lane { indications: string[]; valid: boolean }
+interface Step { at: number; type: string; modifier?: string; name: string; lanes?: Lane[]; instruction?: string }
+let route: RouteLine | null = null;
+let steps: Step[] = [];
+let alongM = 0;
+let destination: { p: LngLat; label: string; housenumber?: string } | null = null;
+let signals: { p: LngLat; m: number; obj: THREE.Group }[] = [];
+let stopped = false;
+
+async function routeTo(to: LngLat, label: string): Promise<void> {
+  if (!car.pos) return;
+  try {
+    const body = {
+      locations: [{ lat: car.pos[1], lon: car.pos[0], heading: Math.round(car.heading) }, { lat: to[1], lon: to[0] }],
+      costing: 'auto', format: 'osrm', banner_instructions: true,
+      directions_options: { language: prefs.language === 'nl' ? 'nl-NL' : 'en-US', units: 'kilometers' },
+    };
+    const res = await (await fetch(prefs.valhallaUrl, { method: 'POST', body: JSON.stringify(body) })).json();
+    const r = res.routes?.[0];
+    if (!r) throw new Error(res.error ?? 'no route');
+    setRoute(decodePolyline(r.geometry, 6), r.legs[0].steps);
+  } catch (e) {
+    log('route failed: ' + e);
+    toast('Geen route gevonden');
+  }
+}
+
+/** A route from Astra (or Valhalla here): the line and its OSRM-style steps. */
+function setRoute(line: LngLat[], osrmSteps: any[]): void {
+  route = new RouteLine(line);
+  alongM = 0;
+  let cum = 0;
+  steps = [];
+  for (const s of osrmSteps ?? []) {
+    const at = route.project(s.maneuver.location as LngLat, cum);
+    cum = at;
+    const lanes = (s.intersections?.[0]?.lanes ?? []) as Lane[];
+    steps.push({ at, type: s.maneuver.type, modifier: s.maneuver.modifier, name: s.name || s.ref || '', lanes: lanes.length ? lanes : undefined, instruction: s.maneuver.instruction });
+  }
+  (map.getSource('route') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
+  document.body.dataset.routing = '1';
+  rebuildRouteLamps();
+  if (prefs.trafficLights) loadSignals(line);
+}
+
+/** OSM traffic lights within 20 m of the route, once per route (one Overpass request). */
+async function loadSignals(line: LngLat[]): Promise<void> {
+  for (const s of signals) car.remove(s.obj);
+  signals = [];
+  if (!route) return;
+  let s = 90, w = 180, n = -90, e = -180;
+  for (const [x, y] of line) { s = Math.min(s, y); n = Math.max(n, y); w = Math.min(w, x); e = Math.max(e, x); }
+  if ((n - s) * (e - w) > 1.2) return; // long trips: skip, too many nodes for one request
+  try {
+    const q = `[out:json][timeout:20];node[highway=traffic_signals](${s},${w},${n},${e});out;`;
+    let res: any = null;
+    for (const server of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
+      try {
+        const r = await fetch(server, { method: 'POST', body: 'data=' + encodeURIComponent(q) });
+        if (r.ok) { res = await r.json(); break; }
+      } catch { /* next server */ }
+    }
+    if (!res) throw new Error('no Overpass server answered');
+    for (const el of res.elements ?? []) {
+      const p: LngLat = [el.lon, el.lat];
+      const m = route.project(p);
+      if (distanceM(route.at(m).p, p) > 20) continue;
+      if (signals.some((x) => Math.abs(x.m - m) < 25)) continue; // one per junction
+      const obj = trafficLight();
+      obj.scale.setScalar(1.4);
+      car.placeAt(obj, offset(route.at(m).p, (route.at(m).bearing + 90) % 360, 6), 0);
+      signals.push({ p, m, obj });
+    }
+    log(`traffic lights on route: ${signals.length}`);
+  } catch (err) {
+    log('signals failed: ' + err);
+  }
+}
+
+function updateGuidance(now: number): void {
+  if (!route || !car.pos) return;
+  alongM = route.project(car.pos, Math.max(0, alongM - 30));
+  const next = steps.find((s) => s.at > alongM + 3);
+  const leftM = route.length - alongM;
+  if (leftM < 25 && destination) arrive();
+  if (next) {
+    const dist = next.at - alongM;
+    renderManeuver(next, dist);
+    // blinkers: in the last 80 m before a turn
+    const turn = /left|right/.exec(next.modifier ?? '')?.[0];
+    if (!car.canIndicators) {
+      car.inputs.turnLeft = dist < 80 && turn === 'left' && /turn|fork|ramp|off ramp|end of road/.test(next.type);
+      car.inputs.turnRight = dist < 80 && turn === 'right' && /turn|fork|ramp|off ramp|end of road/.test(next.type);
+    }
+  }
+  // standing at a traffic light: closer, lower camera; the lights on the head turn red, then green when moving
+  const signal = signals.find((s) => s.m - alongM > -5 && s.m - alongM < 45);
+  const wasStopped = stopped;
+  stopped = !!signal && car.speed < 0.8;
+  for (const s of signals) setTrafficLight(s.obj, s === signal ? (stopped ? 'red' : wasStopped ? 'green' : 'unknown') : 'unknown');
+  const eta = document.getElementById('eta')!;
+  const mins = Math.round(leftM / Math.max(8, car.speed || 12) / 60);
+  eta.textContent = `${fmtDist(leftM)} · ${mins} min`;
+  void now;
+}
+
+function arrive(): void {
+  toast('Bestemming bereikt');
+  endRoute();
+}
+
+/** Ends the route without a word (stopped, or Astra cleared it); the destination goes with it. */
+function endRoute(): void {
+  route = null;
+  steps = [];
+  for (const l of lamps) car.remove(l.obj);
+  lamps = [];
+  (map.getSource('route') as GeoJSONSource)?.setData(emptyFc());
+  document.body.dataset.routing = '0';
+  if (!car.canIndicators) car.inputs.turnLeft = car.inputs.turnRight = false;
+  destination = null;
+  (map.getSource('dest-building') as GeoJSONSource)?.setData(emptyFc());
+  if (destPlate) { car.remove(destPlate); destPlate = null; }
+}
+
+const ARROWS: Record<string, string> = {
+  straight: 'M12 3l6 6h-4v12h-4V9H6z',
+  left: 'M3 12l6-6v4h8a4 4 0 014 4v7h-4v-7h-8v4z',
+  right: 'M21 12l-6-6v4H7a4 4 0 00-4 4v7h4v-7h8v4z',
+  'slight left': 'M5 4h8l-3 3 7 7v7h-4v-5.3L7 9.9 4 13z',
+  'slight right': 'M19 4h-8l3 3-7 7v7h4v-5.3l6.1-5.8 3 2.9z',
+  'sharp left': 'M4 15l6 6v-4h6V5h-4v8H10V9z',
+  'sharp right': 'M20 15l-6 6v-4H8V5h4v8h2V9z',
+  uturn: 'M8 21V9a5 5 0 0110 0v4h3l-5 6-5-6h3V9a1 1 0 00-2 0v12z',
+  arrive: 'M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7zm0 9.5A2.5 2.5 0 1112 6.5a2.5 2.5 0 010 5z',
+};
+function arrowFor(type: string, modifier?: string): string {
+  if (type === 'arrive') return ARROWS.arrive;
+  return ARROWS[modifier ?? 'straight'] ?? ARROWS.straight;
+}
+
+function renderManeuver(s: Step, dist: number): void {
+  const el = document.getElementById('maneuver')!;
+  (el.querySelector('path') as SVGPathElement).setAttribute('d', arrowFor(s.type, s.modifier));
+  el.querySelector('.dist')!.textContent = fmtDist(dist);
+  el.querySelector('.street')!.textContent = s.name || (s.instruction ?? '');
+  const lanes = document.getElementById('lanes')!;
+  const key = s.lanes ? s.lanes.map((l) => l.indications.join('/') + (l.valid ? '+' : '-')).join(',') : '';
+  if (lanes.dataset.key !== key) {
+    lanes.dataset.key = key;
+    lanes.innerHTML = (s.lanes ?? []).map((l) => {
+      const ind = l.indications[0] === 'none' ? 'straight' : l.indications[0];
+      return `<div class="lane ${l.valid ? 'on' : ''}"><svg viewBox="0 0 24 24"><path d="${ARROWS[ind] ?? ARROWS.straight}"/></svg></div>`;
+    }).join('');
+  }
+  lanes.style.display = s.lanes && dist < 800 ? 'flex' : 'none';
+}
+
+function fmtDist(m: number): string {
+  if (m >= 1000) return (m / 1000).toFixed(m >= 10000 ? 0 : 1).replace('.', ',') + ' km';
+  return (m >= 100 ? Math.round(m / 10) * 10 : Math.max(0, Math.round(m / 5) * 5)) + ' m';
+}
+
+// ---------------------------------------------------------------------------------------------
+// Destination: the building lifted out in blinking red, its house number standing on it
+
+let destPlate: THREE.Group | null = null;
+let destFound = false;
+
+async function setDestination(p: LngLat, label: string, housenumber?: string): Promise<void> {
+  // the same place again (picked here, then echoed back by Astra's route): no second fly-over
+  if (destination && distanceM(destination.p, p) < 25) return;
+  destination = { p, label, housenumber };
+  destFound = false;
+  (map.getSource('dest-building') as GeoJSONSource).setData(emptyFc());
+  if (destPlate) { car.remove(destPlate); destPlate = null; }
+  // 3-Stage GTA V Switch Camera:
+  // 1) Pull straight up above the car (top-down, hide 3D buildings so panning runs at 60fps & loads tiles cleanly)
+  // 2) Pan across the high-altitude map to destination (tiles stream in during transit)
+  // 3) Restore 3D buildings, zoom smoothly onto destination building + orbit once to inspect
+  flying = true;
+  setView('destination');
+  const startPos = car.pos ?? ([map.getCenter().lng, map.getCenter().lat] as LngLat);
+  const hopDistM = distanceM(startPos, p);
+  if (hopDistM > 350) {
+    map.setLayoutProperty('astra-buildings', 'visibility', 'none');
+    await flyTo({ center: startPos, zoom: 14.8, pitch: 0, bearing: map.getBearing(), duration: 620 });
+    await flyTo({ center: p, zoom: 14.0, pitch: 12, bearing: bearingDeg(startPos, p), duration: Math.min(1400, 650 + Math.round(hopDistM * 0.25)) });
+    await tilesReady(800);
+    map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
+  }
+  await flyTo({ center: p, zoom: 18.2, pitch: 62, bearing: (map.getBearing() + 40) % 360, duration: 900 });
+  await new Promise((r) => map.once('idle', r));
+  highlightBuilding(p, housenumber);
+  await flyTo({ center: p, zoom: 18.4, pitch: 66, bearing: (map.getBearing() + 68) % 360, duration: 2300 });
+  flying = false;
+  setView('follow');
+}
+
+function flyTo(opts: maplibregl.FlyToOptions & { duration: number }): Promise<void> {
+  return new Promise((resolve) => {
+    map.flyTo({ ...opts, essential: true, curve: 1.3, easing: easeInOutCubic });
+    map.once('moveend', () => resolve());
+  });
+}
+
+function highlightBuilding(p: LngLat, housenumber?: string): void {
+  // The tiles merge whole blocks into one MultiPolygon at low zoom: take, of every polygon that
+  // holds the address (or lies within 25 m of it), the smallest single one.
+  const src = Object.entries(map.getStyle().sources).find(([, s]) => (s as any).type === 'vector')?.[0] ?? 'openmaptiles';
+  const feats = map.querySourceFeatures(src, { sourceLayer: 'building' });
+  let best: { poly: GeoJSON.Polygon; h: number; b: number; area: number; inside: boolean } | null = null;
+  for (const f of feats) {
+    const polys: number[][][][] = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+    for (const coords of polys) {
+      const poly: GeoJSON.Polygon = { type: 'Polygon', coordinates: coords };
+      const inside = insidePolygon(p, poly);
+      if (!inside && distanceM(centroid(poly), p) > 25) continue;
+      const area = ringAreaM2(coords[0]);
+      if (area < 12 || area > 20000) continue;
+      const better = !best || (inside && !best.inside) || (inside === best.inside && (inside ? area < best.area : distanceM(centroid(poly), p) < distanceM(centroid(best.poly), p)));
+      if (better) best = { poly, area, inside, h: Number(f.properties?.render_height ?? 9), b: Number(f.properties?.render_min_height ?? 0) };
+    }
+  }
+  const h = best?.h ?? 9;
+  if (best) {
+    (map.getSource('dest-building') as GeoJSONSource).setData({ type: 'Feature', properties: { h: best.h, b: best.b }, geometry: best.poly });
+    destFound = true;
+  }
+  const at = best ? centroid(best.poly) : p;
+  destPlate = houseNumberPlate(housenumber || '★');
+  car.placeAt(destPlate, at, h + 6, true);
+}
+
+function ringAreaM2(ring: number[][]): number {
+  const k = Math.cos((ring[0][1] * Math.PI) / 180) * 111320;
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] * k) * (ring[i][1] * 110540) - (ring[i][0] * k) * (ring[j][1] * 110540);
+  return Math.abs(a / 2);
+}
+
+function pulseDestination(now: number): void {
+  if (!destFound) return;
+  const on = 0.5 + 0.5 * Math.sin(now / 1000 * Math.PI * 2 * 0.9);
+  const c = Math.round(0x40 + on * (0xff - 0x40));
+  map.setPaintProperty('dest-building', 'fill-extrusion-color', `rgb(${c},${Math.round(c * 0.1)},${Math.round(c * 0.07)})`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Search bar: Photon (OpenStreetMap) addresses near the car; a tap flies to it and starts the route
+
+let searchTimer = 0;
+function setupSearch(): void {
+  const input = document.getElementById('q') as HTMLInputElement;
+  const list = document.getElementById('results')!;
+  const close = () => { document.body.classList.remove('searching'); input.blur(); host.keyboard?.(false); };
+  document.getElementById('searchBtn')!.addEventListener('click', () => {
+    if (document.body.classList.toggle('searching')) {
+      log('search opened');
+      input.value = '';
+      list.innerHTML = '';
+      input.focus();
+      host.keyboard?.(true);
+    } else close();
+  });
+  input.addEventListener('focus', () => host.keyboard?.(true));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); firstResult?.(); }
+    if (e.key === 'Escape') close();
+  });
+  input.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(async () => {
+      const q = input.value.trim();
+      firstResult = null;
+      if (q.length < 3) { list.innerHTML = ''; return; }
+      const near = car.pos ?? (map.getCenter().toArray() as LngLat);
+      const id = ++searchId;
+      list.innerHTML = '<li><span>Zoeken…</span></li>';
+      if (host.search) { host.search(id, q, near[1], near[0]); return; } // Astra fetches it (see searchResults)
+      try {
+        const url = `${prefs.photonUrl}?q=${encodeURIComponent(q)}&lat=${near[1]}&lon=${near[0]}&limit=6&lang=default`;
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        showResults(id, await r.json());
+      } catch (e) {
+        log('search failed: ' + e);
+        showResults(id, null);
+      }
+    }, 280);
+  });
+}
+
+let searchId = 0;
+let firstResult: (() => void) | null = null;
+
+/** Puts the places found in the list; null = the search itself failed. Stale answers are dropped. */
+function showResults(id: number, res: any): void {
+  if (id !== searchId) return;
+  const list = document.getElementById('results')!;
+  firstResult = null;
+  if (!res) {
+    list.innerHTML = '<li><b>Zoeken lukt niet</b><span>Geen internet of de zoekdienst antwoordt niet</span></li>';
+    return;
+  }
+  log(`search: ${res.features?.length ?? 0} results`);
+  list.innerHTML = '';
+  if (!res.features?.length) list.innerHTML = '<li><b>Niets gevonden</b><span>Probeer straat + huisnummer + plaats</span></li>';
+  for (const f of res.features ?? []) {
+    const pr = f.properties;
+    const line1 = [pr.street || pr.name, pr.housenumber].filter(Boolean).join(' ');
+    const line2 = [pr.postcode, pr.city || pr.town || pr.village].filter(Boolean).join(' ');
+    const li = document.createElement('li');
+    li.innerHTML = `<b>${esc(line1 || pr.name || '')}</b><span>${esc(line2)}</span>`;
+    const go = () => { log(`search pick ${line1}`); host.keyboard?.(false); pick(f.geometry.coordinates as LngLat, line1 || pr.name, pr.housenumber || undefined); };
+    firstResult ??= go;
+    li.addEventListener('click', go);
+    list.appendChild(li);
+  }
+}
+
+function esc(s: string): string { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!)); }
+
+async function pick(p: LngLat, label: string, housenumber?: string): Promise<void> {
+  document.body.classList.remove('searching');
+  (document.getElementById('q') as HTMLInputElement).blur();
+  const handled = host.navigate?.(p[1], p[0], label) ?? false;
+  const routing = handled ? Promise.resolve() : routeTo(p, label);
+  await setDestination(p, label, housenumber);
+  await routing;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reports and emergency vehicles
+
+const REPORT_COLORS: Record<string, string> = {
+  police: '#3d7bff', mobile_camera: '#ff1a12', fixed_camera: '#ff1a12', section: '#ff1a12', red_light: '#ff1a12',
+  accident: '#ffaa00', hazard: '#ffaa00', roadworks: '#ff8a00', jam: '#ff4d2e', closure: '#ff1a12', emergency: '#ff1a12', wrong_way: '#ff1a12',
+};
+let reportObjs: THREE.Group[] = [];
+
+function setReports(list: { lat: number; lon: number; kind: string; label?: string }[]): void {
+  for (const o of reportObjs) car.remove(o);
+  reportObjs = [];
+  const features: GeoJSON.Feature[] = [];
+  if (prefs.showReports) {
+    for (const r of list) {
+      const color = REPORT_COLORS[r.kind] ?? '#ff4d2e';
+      features.push({ type: 'Feature', properties: { color, label: r.label ?? '' }, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } });
+      const m = reportMarker(color);
+      car.placeAt(m, [r.lon, r.lat], 0);
+      reportObjs.push(m);
+    }
+  }
+  (map.getSource('reports') as GeoJSONSource)?.setData({ type: 'FeatureCollection', features });
+}
+
+let emergency: THREE.Group | null = null;
+let emergencySide: 'left' | 'right' = 'right';
+function setEmergency(active: boolean, side: 'left' | 'right' = 'right', text = ''): void {
+  if (!prefs.emergencyGuide) active = false;
+  if (!emergency) { emergency = emergencyGuide(); car.attachToCar(emergency); }
+  emergency.visible = active;
+  emergencySide = side;
+  const banner = document.getElementById('emergency')!;
+  banner.style.display = active ? 'flex' : 'none';
+  banner.querySelector('span')!.textContent = text || (side === 'right' ? 'Hulpdienst nadert: ga naar rechts' : 'Hulpdienst nadert: ga naar links');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Scenes: the engine's full-screen modes (deuren, gordels, shutdown, ...) and back to the map
+
+let sceneWanted: { mode: string; args?: Record<string, unknown> } = { mode: 'nav_drive' };
+let sceneBusy = false;
+
+/** Asks for a scene; only the newest request counts, each move finishes before the next starts. */
+function setScene(mode: string, args?: Record<string, unknown>): void {
+  sceneWanted = { mode: mode || 'nav_drive', args };
+  if (!sceneBusy) void runScenes();
+}
+
+/** Fades the map (not the car) to [to] black over [ms], on the GPU; resolves when there. */
+/** Resolves once the map has every visible tile (or after [maxMs]). */
+function tilesReady(maxMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const check = () => (map.areTilesLoaded() || performance.now() - t0 > maxMs ? resolve() : setTimeout(check, 80));
+    check();
+  });
+}
+
+function veil(to: number, ms: number): Promise<void> {
+  map.setPaintProperty('veil', 'background-opacity-transition' as any, { duration: Math.max(0, ms), delay: 0 });
+  map.setPaintProperty('veil', 'background-opacity', to);
+  return new Promise((r) => setTimeout(r, ms + 30));
+}
+
+/**
+ * One camera move, no cut. Into a scene: the map fades to black around the car while the chase
+ * camera keeps following; then the engine's camera starts from exactly that pose and flies to the
+ * scene's shot. Out: the engine's camera flies back to the chase pose, and only on arrival the
+ * map fades back in around the car.
+ */
+async function runScenes(): Promise<void> {
+  sceneBusy = true;
+  try {
+    for (;;) {
+      const want = sceneWanted;
+      const current = car.studioMode ?? 'nav_drive';
+      if (want.mode === current) {
+        if (car.studioMode) car.updateStudio(want.args); // same scene, new data: the camera keeps moving
+        break;
+      }
+      const d = prefs.transitionMs;
+      if (want.mode === 'nav_drive') {
+        // the buildings come back under the veil, while the camera flies: a layer that was hidden
+        // has to be rebuilt from its tiles, and done after the fade it popped in
+        map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
+        setView('follow');
+        await Promise.all([car.leaveStudio(d, car.cameraPose()), tilesReady(d + 1200)]);
+        car.hideWorld = false;
+        document.body.dataset.studio = '0';
+        await veil(0, d * 0.7);
+      } else if (car.studioMode) {
+        // scene -> scene: the engine's own camera move
+        car.enterStudio(want.mode, want.args, d);
+        await new Promise((r) => setTimeout(r, d * 0.5));
+      } else {
+        document.body.dataset.studio = '1';
+        await veil(1, d * 0.3);
+        car.hideWorld = true;
+        // the map is behind the scene now: its heaviest layer can rest
+        map.setLayoutProperty('astra-buildings', 'visibility', 'none');
+        car.enterStudio(want.mode, want.args, d, car.cameraPose());
+        await new Promise((r) => setTimeout(r, d * 0.5));
+      }
+    }
+  } catch (e) {
+    log(`scene failed: ${(e as Error).message}`);
+    void veil(0, 200);
+  } finally {
+    sceneBusy = false;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Small UI bits
+
+let toastTimer = 0;
+function toast(text: string): void {
+  const el = document.getElementById('toast')!;
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+function setupButtons(): void {
+  document.getElementById('recenter')!.addEventListener('click', () => setView('follow'));
+  // one button: the whole route, and tapped again back behind the car
+  document.getElementById('overview')!.addEventListener('click', () => {
+    if (view === 'overview') { setView('follow'); return; }
+    if (!route) return;
+    setView('overview');
+    const b = new maplibregl.LngLatBounds();
+    route.pts.forEach((p) => b.extend(p));
+    map.fitBounds(b, { padding: 80, pitch: 30, bearing: 0, duration: prefs.transitionMs });
+  });
+  document.getElementById('stop')!.addEventListener('click', () => { host.stop?.(); endRoute(); });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Simulator (?sim=1): a car driving a real route at believable speeds, 1 fix a second like a GPS
+
+async function startSim(): Promise<void> {
+  const from: LngLat = (params.get('from') ?? '4.8897,52.3731').split(',').map(Number) as LngLat;
+  // a real address, geocoded like the search bar does, so its building is found
+  let to: LngLat = (params.get('to') ?? '4.8840,52.3752').split(',').map(Number) as LngLat;
+  let nr = params.get('nr') ?? '263';
+  try {
+    const res = await (await fetch(`${prefs.photonUrl}?q=${encodeURIComponent(params.get('addr') ?? 'Prinsengracht 263 Amsterdam')}&limit=1`)).json();
+    const f = res.features?.[0];
+    if (f) { to = f.geometry.coordinates; nr = f.properties.housenumber ?? nr; }
+  } catch { /* keep the fallback */ }
+  car.pushFix(from, bearingDeg(from, to), 0);
+  map.jumpTo({ center: from, zoom: prefs.zoomSlow });
+  await routeTo(to, 'Sim');
+  await setDestination(to, 'Sim', nr);
+  if (!route) return;
+  let m = 0, v = 0, hold = 0;
+  const simStart = performance.now();
+  setInterval(() => {
+    if (!route) return;
+    const next = steps.find((s) => s.at > m + 3);
+    const toTurn = next ? next.at - m : Infinity;
+    const signal = signals.find((s) => s.m - m > 0 && s.m - m < 25);
+    let target = 13;
+    if (toTurn < 60) target = 6;
+    if (signal && hold < 6) { target = 0; if (v < 0.5) hold++; }
+    if (!signal) hold = 0;
+    v += Math.max(-3, Math.min(1.6, target - v));
+    m = Math.min(route.length, m + v);
+    const a = route.at(m);
+    car.pushFix(a.p, a.bearing, v);
+    if (params.get('emergency') === '1') setEmergency(m > 150 && m < 400, 'right');
+    // ?scene=deuren&at=12 : that scene from second [at] for 8 s, then back to the map
+    const sc = params.get('scene');
+    if (sc) {
+      const at = Number(params.get('at') ?? 12), t = (performance.now() - simStart) / 1000;
+      if (t > at && t < at + 8) setScene(sc, sc === 'deuren' ? { doors: [1, 0, 0, 0, 0, 1] } : sc === 'gordels' ? { seats: [1, 0, 0, 0, 0] } : undefined);
+      else if (t >= at + 8) setScene('nav_drive');
+    }
+  }, 1000);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bridge: what Astra (Kotlin) calls through evaluateJavascript
+
+const AstraDrive = {
+  setPrefs(p: Partial<DrivePrefs>) {
+    Object.assign(prefs, p);
+    car.setPrefs({ plate: prefs.plate, paint: prefs.paint, scale: prefs.carScale, musicLights: prefs.musicLights });
+    if (map?.isStyleLoaded()) {
+      map.setPaintProperty('astra-buildings', 'fill-extrusion-color', buildingPaint());
+      map.setPaintProperty('route-core', 'line-color', prefs.routeColor);
+      map.setPaintProperty('route-glow', 'line-color', prefs.routeColor);
+      if (map.getLayer('astra-neon')) {
+        for (const id of ['astra-neon', 'astra-neon-core']) map.setLayoutProperty(id, 'visibility', neonVisible() ? 'visible' : 'none');
+        neonShown = -1;
+      }
+      rebuildRouteLamps();
+      qualityNow = prefs.quality;
+      map.setPixelRatio(pixelRatio());
+      updateAmbient(performance.now(), true);
+    }
+  },
+  /** A GPS fix: degrees, degrees clockwise from north (or null), m/s. */
+  location(lat: number, lon: number, heading: number | null, speed: number) {
+    let p: LngLat = [lon, lat];
+    let h = heading;
+    // Waze/Maps route map-matching: snap gently onto active route when within 18m
+    if (route && (speed > 1.2 || !car.pos)) {
+      const m = route.project(p, Math.max(0, alongM - 30));
+      const snap = route.at(m);
+      if (distanceM(p, snap.p) <= 18) {
+        p = [p[0] + (snap.p[0] - p[0]) * 0.65, p[1] + (snap.p[1] - p[1]) * 0.65];
+        if (speed > 2.0) h = snap.bearing;
+      }
+    }
+    car.pushFix(p, h, speed);
+  },
+  /** Astra's route: a polyline (precision 6) and OSRM-style steps (lanes in intersections). */
+  route(polyline6: string, stepsJson: string) { setRoute(decodePolyline(polyline6, 6), JSON.parse(stepsJson || '[]')); },
+  destination(lat: number, lon: number, label: string, housenumber?: string) { setDestination([lon, lat], label, housenumber); },
+  clearRoute() { endRoute(); },
+  arrived() { arrive(); },
+  reports(json: string) { setReports(JSON.parse(json || '[]')); },
+  emergency(active: boolean, side: 'left' | 'right', text?: string) { setEmergency(active, side, text); },
+  /** The car's own signals from the CAN bus. */
+  car(json: string) {
+    const c = JSON.parse(json || '{}');
+    const canActive = Boolean(c.turnLeft || c.turnRight || c.hazard);
+    const prevWasActive = car.canIndicators;
+    // Allow route-guidance blinkers whenever CAN/Sim isn't actively signaling a turn or hazard
+    car.canIndicators = canActive || (Boolean(c.sim) && Boolean(c.turnExplicit));
+    Object.assign(car.inputs, c);
+    if (prevWasActive && !canActive && !car.canIndicators) {
+      car.inputs.turnLeft = false;
+      car.inputs.turnRight = false;
+      car.inputs.hazard = false;
+    }
+    if ('sim' in c) document.body.dataset.sim = c.sim ? '1' : '0';
+  },
+  music(beat: number) { car.inputs.musicBeat = Math.max(0, Math.min(1, beat)); },
+  view(v: View) { setView(v); },
+  searchResults(id: number, json: string) { showResults(id, json ? JSON.parse(json) : null); },
+  /** A full-screen scene of the engine (deuren, gordels, shutdown, interieur, idle, stoplight, emergency, signaal) or 'nav_drive' for the map. */
+  scene(mode: string, argsJson?: string) { setScene(mode, argsJson ? JSON.parse(argsJson) : undefined); },
+  toast,
+  /** A climate change ({left, right|null, fan 0..7+, ac, auto, recirc, defrost, on}), or null: the card goes. */
+  climate(json: string | null) { showClimate(json ? JSON.parse(json) : null); },
+};
+(window as any).AstraDrive = AstraDrive;
+
+function showClimate(c: { left: string; right: string | null; fan: number; ac: boolean; auto: boolean; recirc: boolean; defrost: boolean; on: boolean } | null): void {
+  const el = document.getElementById('climate')!;
+  if (!c) { el.classList.remove('on'); return; }
+  document.getElementById('climL')!.textContent = c.on ? c.left : 'OFF';
+  document.getElementById('climR')!.textContent = c.on ? (c.right ?? c.left) : '';
+  const fan = document.getElementById('climFan')!;
+  const steps = 7, level = Math.max(0, Math.min(steps, c.fan));
+  fan.innerHTML = Array.from({ length: steps }, (_, i) => `<i class="${i < level ? 'on' : ''}" style="height:${6 + i * 2}px"></i>`).join('');
+  const tag = (name: string, on: boolean) => `<b class="${on ? 'on' : ''}">${name}</b>`;
+  document.getElementById('climTags')!.innerHTML = tag('A/C', c.ac) + tag('AUTO', c.auto) + tag('RECIRC', c.recirc) + (c.defrost ? tag('DEFROST', true) : '');
+  el.classList.add('on');
+}
+
+setupSearch();
+setupButtons();
+startMap();

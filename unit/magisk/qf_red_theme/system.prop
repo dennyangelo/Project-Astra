@@ -1,0 +1,12 @@
+persist.sys.qf.sp.project=false
+persist.sys.qf.prj_type=navi4
+persist.sys.ui.name=gongban_style2_sp
+persist.sys.qf.launcher=com.openauto.dash
+persist.sys.navigation_bar_height=54
+sys.navigation_bar_height=54
+sys.status_bar_height=65
+persist.sys.qf.development=true
+persist.adb.tcp.port=5555
+service.adb.tcp.port=5555
+debug.hwui.renderer=skiagl
+ro.vendor.gpu.boost=1

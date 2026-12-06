@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Remix Astra J 3D Scene Dashboard",
+  "description": "3D Scene voor Opstarten/Animaties in Astra ",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

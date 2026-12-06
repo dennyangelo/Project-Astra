@@ -1,0 +1,20 @@
+{
+  "name": "astra-3d-drive",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Astra Drive: the close-in 3D navigation of the Astra head unit. MapLibre GL JS + the Astra J (Three.js) in one WebGL context.",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --dev",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "maplibre-gl": "^5.6.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.3"
+  }
+}

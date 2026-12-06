@@ -28,7 +28,7 @@ android {
 
         // Where the in-app updater looks for new releases.
         buildConfigField("String", "GITHUB_OWNER", "\"dennyangelo\"")
-        buildConfigField("String", "GITHUB_REPO", "\"Astra\"")
+        buildConfigField("String", "GITHUB_REPO", "\"Project-Astra\"")
 
         vectorDrawables {
             useSupportLibrary = true

@@ -1,0 +1,6 @@
+id=openautodash
+name=OpenAuto Dash (priv-app)
+version=1.0.231
+versionCode=231
+author=OpenAutoDash
+description=Installs OpenAuto Dash as a privileged system app (systemless).

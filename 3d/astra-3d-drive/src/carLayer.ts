@@ -1,0 +1,482 @@
+// The Astra J itself on the map: the same rig as every other Astra scene (Antigravity's stageCore),
+// drawn by a MapLibre custom layer in the map's own WebGL context, so it shares the depth buffer
+// with the 3D buildings and nothing is uploaded twice. Everything that moves (position, heading,
+// steering, wheels, lights) is smoothed per frame from 1 Hz GPS fixes: the car never jumps.
+import * as THREE from 'three';
+import maplibregl, { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap, MercatorCoordinate } from 'maplibre-gl';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import type { AstraStationRig } from '../../astra-3d-stage/src/three/buildAstraStation';
+import { createAstraStageEngine, addStudioLights, AstraStageEngine, CameraPose } from '../../astra-3d-stage/src/stageCore';
+import { LngLat, angleDiff, offset } from './geo';
+import { buildNavBatch, NavBatch } from './navBatch';
+
+/** Astra J Sports Tourer: wheelbase and tyre radius, metres. */
+const WHEELBASE = 2.685;
+const WHEEL_R = 0.33;
+
+export interface CarPrefs {
+  plate: string;
+  paint: string;
+  /** 1 = the model as built; >1 draws it larger than life so it reads at nav zoom. */
+  scale: number;
+  /** 0..1 how strongly the tail lights follow the music's bass. */
+  musicLights: number;
+}
+
+export interface CarInputs {
+  /** Head- and tail lights: 0 off, 0.38 DRL, 0.88 dipped, 1.45 main beam. */
+  headlights: number;
+  brake: number;
+  turnLeft: boolean;
+  turnRight: boolean;
+  hazard: boolean;
+  /** Ignition state (false = parked dark). */
+  ignition?: boolean;
+  /** Steering from the CAN bus when the car tells it, degrees (+ = left); null = derived from the path. */
+  steerDeg: number | null;
+  reverse: boolean;
+  /** 0..1 bass kick from the media visualizer. */
+  musicBeat: number;
+}
+
+/** Local metres (y up, +z north, +x east) to mercator's axes (x east, y south, z up). */
+const LOCAL_TO_MERCATOR = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+
+interface Fix { p: LngLat; heading: number; speed: number; t: number }
+
+export class AstraCarLayer implements CustomLayerInterface {
+  readonly id = 'astra-car';
+  readonly type = 'custom' as const;
+  readonly renderingMode = '3d' as const;
+
+  private map!: MlMap;
+  private renderer!: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private worldScene = new THREE.Scene();
+  private camera = new THREE.Camera();
+  private rig!: AstraStationRig;
+  private extras = new THREE.Group(); // things placed in metres around the car (glow, arrows)
+  private world = new THREE.Group(); // things placed at map coordinates (house number, markers)
+  private worldItems: { obj: THREE.Object3D; at: LngLat; alt: number; far: boolean }[] = [];
+
+  // the displayed pose, which chases the GPS fixes
+  pos: LngLat | null = null;
+  heading = 0;
+  speed = 0;
+  private fix: Fix | null = null;
+  private yawRate = 0;
+  private steer = 0;
+  private spin = 0;
+  private lastFrame = 0;
+  private decel = 0;
+  private prevSpeed = 0;
+
+  prefs: CarPrefs = { plate: 'MAXIMUS', paint: '#0d1016', scale: 1.6, musicLights: 0.7 };
+  /** True once the car itself reports its indicators: then the route no longer blinks them. */
+  canIndicators = false;
+  inputs: CarInputs = { headlights: 0.85, brake: 0, turnLeft: false, turnRight: false, hazard: false, steerDeg: null, reverse: false, musicBeat: 0 };
+
+  /** The shared scene engine (stageCore); its rig lives in this layer's scene while driving. */
+  engine: AstraStageEngine | null = null;
+  private ember!: THREE.Mesh;
+  /** The engine's scene being shown full screen instead of the map (deuren, gordels, shutdown, ...), or null. */
+  studioMode: string | null = null;
+  /** The rig merged per material for driving (see navBatch.ts). */
+  batch: NavBatch | null = null;
+  private glows: { mesh: THREE.Mesh; u: { value: number } }[] = [];
+  private readonly carGroup = new THREE.Group();
+  private studioLast = 0;
+  // reused every frame: no garbage while driving
+  private readonly mMain = new THREE.Matrix4();
+  private readonly mFrame = new THREE.Matrix4();
+  private readonly mTmp = new THREE.Matrix4();
+
+  onAdd(map: MlMap, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+    this.map = map;
+    this.renderer = new THREE.WebGLRenderer({ canvas: map.getCanvas(), context: gl as WebGL2RenderingContext, antialias: true });
+    this.renderer.autoClear = false;
+    this.renderer.info.autoReset = false;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.24; // the studio's: the car looks the same on the map
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // one engine for the whole page: the map draws its rig; the studio modes (doors, belts, park) use it too
+    this.engine = createAstraStageEngine({
+      maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(),
+      initialPrefs: { plate: this.prefs.plate, carColor: this.prefs.paint, bgColor: '#000000' },
+      // 'balanced' on the map (no clearcoat: a second specular lobe per pixel); 'high' in the scenes
+      mobileOptimized: true,
+      envMap: this.scene.environment, // one PMREM for both
+      // the map's car: no cabin, no door glows, Standard instead of Physical. Must be set before
+      // buildNavBatch, so the batches merge with the light materials; the scenes switch to 'studio'.
+      lod: 'map',
+    });
+    this.rig = this.engine.station;
+    this.rig.contactShadow.visible = true;
+    this.rig.setCabinReveal(0);
+    // the parking sensor arcs and belt alerts belong to their own scenes, not to driving
+    this.rig.signals.setVisible(false);
+    this.rig.seatbelts.group.visible = false;
+    this.engine.setMapMarkerVisible(true);
+    const car = this.carGroup;
+    car.add(this.rig.root);
+    car.updateMatrixWorld(true);
+    // the plates stay their own meshes, drawn after the body: see the plate face below
+    this.batch = buildNavBatch(this.rig, new Set([this.rig.materials.plateFace]));
+    // the light glows (head, tail, indicators, brake): transparent shader meshes that are drawn
+    // even at intensity 0. On the map an unlit one is skipped: up to 18 draw calls less.
+    this.rig.root.traverse((o) => {
+      const u = ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms?.uIntensity;
+      if ((o as THREE.Mesh).isMesh && u && typeof u.value === 'number') this.glows.push({ mesh: o as THREE.Mesh, u });
+    });
+    console.log(`[drive] car batched: ${this.batch.merged} meshes into ${this.batch.batches} draw calls`);
+    car.name = 'car';
+    // the studio's own light rig (stageCore.addStudioLights), riding with the car so the paint
+    // reads the same at every heading and the same as in the scenes. The directional lights aim
+    // at their default target, the world origin, which is the car.
+    this.mapLights = addStudioLights(car as unknown as THREE.Scene, this.ambient);
+    // the plate face sits 1.8 mm proud of its holder: at map scale the depth buffer cannot tell
+    // the two apart and the black holder wins. Pull it forward in depth.
+    const plate = this.rig.materials.plateFace;
+    plate.polygonOffset = true; plate.polygonOffsetFactor = -4; plate.polygonOffsetUnits = -8;
+    this.rig.root.traverse((o) => { if ((o as THREE.Mesh).material === plate) o.renderOrder = 2; });
+    car.add(this.extras);
+    this.scene.add(car);
+    this.worldScene.environment = this.scene.environment;
+    this.worldScene.add(new THREE.HemisphereLight(0xdbe4f0, 0x120808, 1.2));
+    this.worldScene.add(this.world);
+
+    // warm ember under the car, the Astra red the rest of the head unit uses
+    const emberMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uEnergy: { value: 1 }, uColor: { value: new THREE.Color('#ff1a12') } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform float uEnergy; uniform vec3 uColor; varying vec2 vUv; void main(){ vec2 p = vUv*2.0-1.0; p.y *= 0.62; float r = length(p); float a = exp(-r*r*4.0)*0.42*uEnergy; gl_FragColor = vec4(uColor*a, a); }',
+    });
+    this.ember = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7.0), emberMat);
+    this.ember.rotation.x = -Math.PI / 2;
+    this.ember.position.y = 0.02;
+    this.extras.add(this.ember);
+  }
+
+  /** A new GPS fix (or a simulated one). Heading in degrees clockwise from north, speed m/s. */
+  pushFix(p: LngLat, heading: number | null, speed: number): void {
+    const t = performance.now();
+    if (!this.pos || !this.fix) {
+      const h0 = heading ?? 0;
+      this.pos = p;
+      this.heading = h0;
+      this.fix = { p, heading: h0, speed, t };
+      return;
+    }
+    // Waze/Maps-style GPS hysteresis: require concrete movement (> 2.2 m or speed >= 1.2 m/s)
+    // before rotating the car, so GPS jitter while stopped never swings the orientation.
+    const cosLat = Math.cos((p[1] * Math.PI) / 180);
+    const dxM = (p[0] - this.fix.p[0]) * 111320 * cosLat;
+    const dyM = (p[1] - this.fix.p[1]) * 110540;
+    const movedM = Math.hypot(dxM, dyM);
+    const hasEvidence = speed >= 1.2 || movedM >= 2.2;
+    const h = (heading != null && hasEvidence) ? heading : this.fix.heading;
+    const effectiveP: LngLat = hasEvidence ? p : this.fix.p;
+    this.fix = { p: effectiveP, heading: h, speed: hasEvidence ? speed : 0, t };
+  }
+
+  setPrefs(p: Partial<CarPrefs>): void {
+    const before = this.prefs;
+    this.prefs = { ...this.prefs, ...p };
+    if (!this.rig) return;
+    if (p.plate && p.plate !== before.plate) this.rig.updatePlateText(p.plate);
+    if (p.paint && p.paint !== before.paint) {
+      this.rig.updateCarColor(p.paint);
+      // the map LOD's Standard copies take the paint over when the LOD is applied again
+      if (!this.studioMode) { this.engine?.setLod('map'); this.rig.contactShadow.visible = true; }
+    }
+  }
+
+  /** Something riding along with the car, in its frame (metres, +z ahead, +x left). */
+  attachToCar(obj: THREE.Object3D): void {
+    this.extras.add(obj);
+  }
+
+  /** The map's camera bearing, so labels standing in the world can face the driver. */
+  faceCamera(obj: THREE.Object3D): void {
+    // local frame: +z north, +x east; a plane's front (+z) turned to face back along the view
+    obj.rotation.y = Math.PI + (this.map.getBearing() * Math.PI) / 180;
+  }
+
+  /** Something standing at a map position (house number, report marker), [alt] metres up. */
+  placeAt(obj: THREE.Object3D, at: LngLat, alt = 0, far = false): void {
+    obj.scale.x = -Math.abs(obj.scale.x);
+    this.world.add(obj);
+    this.worldItems.push({ obj, at, alt, far });
+  }
+
+  remove(obj: THREE.Object3D): void {
+    this.world.remove(obj);
+    this.worldItems = this.worldItems.filter((w) => w.obj !== obj);
+  }
+
+  /** Called once per animation frame before the map renders: moves the displayed pose on. */
+  step(now: number): void {
+    const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 1 / 60;
+    this.lastFrame = now;
+    const f = this.fix;
+    if (!f || !this.pos) return;
+
+    // dead reckoning from the last fix, then glide the shown pose towards it
+    const since = Math.min(2.5, (now - f.t) / 1000);
+    const predicted = f.speed > 0.4 ? offset(f.p, f.heading, f.speed * since) : f.p;
+    const k = 1 - Math.exp(-dt / 0.35);
+    this.pos = [this.pos[0] + (predicted[0] - this.pos[0]) * k, this.pos[1] + (predicted[1] - this.pos[1]) * k];
+    const dh = angleDiff(this.heading, f.heading);
+    const hk = 1 - Math.exp(-dt / (f.speed > 2 ? 0.28 : 0.6));
+    const before = this.heading;
+    this.heading = (this.heading + dh * hk + 360) % 360;
+    const rawRate = (angleDiff(before, this.heading) * Math.PI / 180) / dt;
+    // Evidence deadband: ignore tiny sub-noise yaw jitters on straight roads
+    const rate = Math.abs(rawRate) < 0.045 ? 0 : rawRate;
+    this.yawRate += (rate - this.yawRate) * (1 - Math.exp(-dt / 0.25));
+    this.speed += (f.speed - this.speed) * (1 - Math.exp(-dt / 0.4));
+    const accel = (this.speed - this.prevSpeed) / dt;
+    this.prevSpeed = this.speed;
+    this.decel += (Math.max(0, -accel) - this.decel) * (1 - Math.exp(-dt / 0.3));
+
+    // front wheels: the car's own angle when the CAN bus gives one, else the GPS bicycle model (2.2x visual gain)
+    // the rig's + steer is left, like the CAN angle; a clockwise heading change is a right turn
+    let steerTarget: number;
+    if (this.inputs.steerDeg != null) steerTarget = (this.inputs.steerDeg * Math.PI) / 180;
+    else if (this.speed > 0.8) steerTarget = -Math.atan((WHEELBASE * 2.2 * this.yawRate) / this.speed);
+    else steerTarget = this.steer; // standing still: the wheels stay where they were
+    steerTarget = Math.max(-0.58, Math.min(0.58, steerTarget));
+    this.steer += (steerTarget - this.steer) * (1 - Math.exp(-dt / 0.16));
+    this.spin += ((this.inputs.reverse ? -1 : 1) * this.speed * dt) / WHEEL_R;
+    this.rig.setWheelMotion(this.spin, this.steer);
+    // subtle cornering roll so bends feel alive in both GPS and CAN steering
+    const targetRoll = this.speed > 1 ? Math.max(-0.028, Math.min(0.028, this.speed * this.yawRate * 0.008)) : 0;
+    this.rig.turntable.rotation.z += (targetRoll - this.rig.turntable.rotation.z) * (1 - Math.exp(-dt / 0.2));
+
+    // lights: brakes when slowing hard or standing, blinkers at 1.4 Hz, music on the tail lights
+    // a bulb's blink: quick rise, soft fall, 1.4 Hz
+    const ph = ((now / 1000) * 1.4) % 1;
+    const blink = ph < 0.5 ? Math.min(1, ph / 0.06) : Math.max(0, 1 - (ph - 0.5) / 0.12);
+    const braking = Math.max(this.inputs.brake, this.decel > 1.2 ? 1 : 0, this.speed < 0.5 && f.speed < 0.5 ? 0.8 : 0);
+    const beat = this.inputs.musicBeat * this.prefs.musicLights;
+    if (this.studioMode && this.engine) {
+      // the engine animates its own scene: hand it the car's state
+      const i = this.inputs;
+      this.engine.setState({
+        speedKmh: this.speed * 3.6,
+        steerDeg: (this.steer * 180) / Math.PI,
+        gear: i.reverse ? 'R' : this.speed > 0.5 ? 'D' : 'P',
+        brake: braking > 0.5,
+        turn: i.hazard ? 'hazard' : i.turnLeft ? 'left' : i.turnRight ? 'right' : 'auto',
+        headlightMode: i.headlights >= 1.2 ? 'high' : i.headlights >= 0.6 ? 'low' : i.headlights > 0.1 ? 'drl' : 'off',
+        musicBeat: beat,
+      });
+      return;
+    }
+    const ignitionOn = this.inputs.ignition !== false;
+    const hl = ignitionOn ? this.inputs.headlights : 0;
+    const tl = !ignitionOn || hl <= 0.01
+      ? 0
+      : Math.min(1, (hl > 0.35 ? 0.82 : 0.45) + beat * 0.35);
+    this.rig.setVehicleLights({
+      headlights: hl,
+      taillights: tl,
+      brakeLights: ignitionOn ? Math.min(1, braking + beat * 0.35) : 0,
+      turnLeft: (this.inputs.turnLeft || this.inputs.hazard) ? blink : 0,
+      turnRight: (this.inputs.turnRight || this.inputs.hazard) ? blink : 0,
+      interiorLeds: ignitionOn ? Math.min(1, (hl > 0.35 ? 0.65 : 0.35) + beat * 0.25) : 0,
+    });
+    (this.ember.material as THREE.ShaderMaterial).uniforms.uEnergy.value = 0.8 + beat * 0.8 + 0.08 * Math.sin(now / 520);
+    if (this.engine?.mapMarker?.visible) {
+      const mu = (this.engine.mapMarker.material as THREE.ShaderMaterial).uniforms;
+      if (mu.uPulse) mu.uPulse.value = beat;
+      if (mu.uTime) mu.uTime.value = now / 1000;
+    }
+  }
+
+  /**
+   * Where the map's camera is, as a pose in the car's own frame (metres, +y up, nose +z, the rig
+   * at scale 1): the studio camera starts from here, or flies back to it, so there is no cut.
+   */
+  cameraPose(): CameraPose | null {
+    const map = this.map;
+    if (!this.pos || !map) return null;
+    // MapLibre's camera: it looks at the centre from cameraToCenterDistance (pixels, from the fov
+    // and the height), pitched back against the bearing; pixels to metres at the centre's zoom.
+    const c = map.getCanvas();
+    const fov = (map as any).transform?.fov ?? 36.87;
+    const centre = map.getCenter();
+    const mpp = (40075016.686 * Math.cos((centre.lat * Math.PI) / 180)) / (512 * Math.pow(2, map.getZoom()));
+    const dist = (0.5 / Math.tan(((fov / 2) * Math.PI) / 180)) * c.clientHeight * mpp;
+    const pitch = (map.getPitch() * Math.PI) / 180, bearing = (map.getBearing() * Math.PI) / 180;
+    const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);
+    // local metres around the car: x east, y up, z north (the frame the car group lives in)
+    const local = (lng: number, lat: number) => new THREE.Vector3((lng - this.pos![0]) * 111320 * cosLat, 0, (lat - this.pos![1]) * 110540);
+    const eye = local(centre.lng, centre.lat);
+    eye.x -= Math.sin(bearing) * Math.sin(pitch) * dist;
+    eye.z -= Math.cos(bearing) * Math.sin(pitch) * dist;
+    eye.y = Math.cos(pitch) * dist;
+    const ground = map.unproject([c.clientWidth / 2, c.clientHeight / 2]);
+    const look = local(ground.lng, ground.lat);
+    // into the car group's own frame (undoes heading, size and the mirror)
+    this.carGroup.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(this.carGroup.matrixWorld).invert();
+    eye.applyMatrix4(inv);
+    look.applyMatrix4(inv);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(eye, look, new THREE.Vector3(0, 1, 0)));
+    // what the camera looks at, at the car's depth (not 4.5 m in front of the lens): a move from
+    // here keeps the car framed all the way. Engines without pose targets ignore it.
+    const forward = look.clone().sub(eye).normalize();
+    const depth = Math.max(2, new THREE.Vector3(0, 0.7, 0).sub(eye).dot(forward));
+    const target = eye.clone().addScaledVector(forward, depth);
+    return { position: eye, quaternion: q, fov, target } as CameraPose & { target: THREE.Vector3 };
+  }
+
+  /** Day, dusk or night: the engine lights the car to match the map (stageCore's ambientMode). */
+  setAmbient(mode: 'day' | 'dusk' | 'night'): void {
+    this.ambient = mode;
+    this.mapLights?.setAmbient(mode);
+    this.engine?.setAmbientMode(mode);
+  }
+  ambient: 'day' | 'dusk' | 'night' = 'day';
+  private mapLights: ReturnType<typeof addStudioLights> | null = null;
+
+  /** Hides the house number, markers and traffic lights (the map is veiled for a scene). */
+  hideWorld = false;
+
+  /** Shows one of the engine's scenes full screen; the rig moves into the engine's studio for it. */
+  enterStudio(mode: string, args: Record<string, unknown> | undefined, durationMs: number, fromPose?: CameraPose | null): void {
+    const e = this.engine;
+    if (!e) return;
+    const first = !this.studioMode;
+    if (first) {
+      const root = this.rig.root;
+      e.studioScene.add(root); // takes it out of the map's scene
+      root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.scale.set(1, 1, 1);
+      // hidden for the map; in the studio the engine decides per seat what glows
+      this.rig.seatbelts.group.visible = true;
+      this.batch?.setActive(false);
+      for (const g of this.glows) g.mesh.visible = true; // the engine's own lighting decides there
+      e.setQuality({ qualityTier: 'high' });
+    }
+    e.mode(mode as any, args as any, { durationMs });
+    // from exactly where the map's camera was: one move, no cut
+    if (first) e.takeBackCamera(durationMs, fromPose ?? undefined);
+    this.studioMode = mode;
+  }
+
+  /** New doors / belts / sensors for the scene on screen, without moving its camera. */
+  updateStudio(args: Record<string, unknown> | undefined): void {
+    const e = this.engine;
+    if (!e || !args) return;
+    if (Array.isArray(args.doors)) e.setDoorsArray(args.doors);
+    if (Array.isArray(args.seats)) e.setSeatsArray(args.seats);
+    if (Array.isArray(args.pdc)) e.setPdcArray(args.pdc);
+    if (Array.isArray(args.rearcam)) e.setRearCamArray(args.rearcam);
+    if (args.state && typeof args.state === 'object') e.setState(args.state as any);
+  }
+
+  /**
+   * Back to the map: the studio camera flies to [toPose] (the map's chase camera), then the rig
+   * returns under the car and every studio-only part is hidden again.
+   */
+  async leaveStudio(durationMs = 0, toPose?: CameraPose | null): Promise<void> {
+    const e = this.engine;
+    if (!e || !this.studioMode) return;
+    e.mode('nav_drive' as any, undefined, { durationMs });
+    e.headunitStage.group.visible = false; // its studio road has no place on the way to the map
+    await e.handoverCamera(toPose ? durationMs : 0, toPose ?? undefined);
+    if (!this.studioMode) return;
+    e.setQuality({ qualityTier: 'balanced' });
+    const root = this.rig.root;
+    this.carGroup.add(root);
+    root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.scale.set(1, 1, 1);
+    this.rig.turntable.rotation.set(0, 0, 0);
+    this.rig.turntable.position.set(0, 0, 0);
+    this.rig.setCabinReveal(0);
+    this.rig.signals.setVisible(false);
+    this.rig.seatbelts.group.visible = false;
+    this.rig.contactShadow.visible = true; // the map LOD hides it; on the map it grounds the car
+    // its nav_drive shows a studio road + arrow under the car: the map is the road here
+    e.headunitStage.group.visible = false;
+    e.rearCam.setVisible(false);
+    e.setMapMarkerVisible(true);
+    this.batch?.setActive(true);
+    this.studioMode = null;
+    this.studioLast = 0;
+  }
+
+  render(gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
+    if (this.studioMode && this.engine) {
+      const now = performance.now();
+      const dtMs = this.studioLast ? Math.min(100, now - this.studioLast) : 16.7;
+      this.studioLast = now;
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+      this.renderer.resetState();
+      this.renderer.setViewport(0, 0, w, h);
+      this.engine.setAspect(w / h);
+      this.engine.renderStudio(this.renderer, dtMs, w, h);
+      this.renderer.resetState();
+      return;
+    }
+    if (!this.pos) return;
+    const main = this.mMain.fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]);
+    // Float32 on the GPU has ~1 m of precision at mercator scale: the whole map->metres step is
+    // folded into the camera here, in float64, and every object below lives in local metres
+    // around the car (y up, +z north, +x east). That frame is mirrored against the real world
+    // (mercator's y points south), so objects carry scale.x < 0: Three.js then flips the face
+    // winding by itself and the driver's door stays on the left, text reads the right way.
+    const mc = MercatorCoordinate.fromLngLat({ lng: this.pos[0], lat: this.pos[1] }, 0);
+    const m1 = mc.meterInMercatorCoordinateUnits();
+    const frame = this.mFrame
+      .makeTranslation(mc.x, mc.y, mc.z)
+      .multiply(this.mTmp.makeScale(m1, m1, m1))
+      .multiply(LOCAL_TO_MERCATOR);
+
+    const car = this.carGroup;
+    car.position.set(0, 0, 0);
+    car.rotation.set(0, (this.heading * Math.PI) / 180, 0);
+    car.scale.set(-this.prefs.scale, this.prefs.scale, this.prefs.scale);
+
+    // map-anchored objects: their offset from the car in metres
+    const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);
+    this.world.visible = !this.hideWorld;
+    for (const w of this.worldItems) {
+      const east = (w.at[0] - this.pos[0]) * 111320 * cosLat;
+      const north = (w.at[1] - this.pos[1]) * 110540;
+      w.obj.position.set(east, w.alt, north);
+      // only what is near enough to read: a traffic light 600 m off is a dot and still a draw call
+      w.obj.visible = w.far || east * east + north * north < 350 * 350;
+    }
+
+    for (const g of this.glows) g.mesh.visible = g.u.value > 0.003;
+
+    const proj = main.multiply(frame);
+    this.camera.projectionMatrix.copy(proj);
+    this.camera.projectionMatrixInverse.copy(proj).invert();
+    this.renderer.info.reset();
+    this.renderer.resetState();
+    // the world (house number, markers, traffic lights) against the buildings' depth, then the car
+    // over everything: the camera is behind it, so only a building between the two could hide it
+    this.renderer.render(this.worldScene, this.camera);
+    this.renderer.clearDepth();
+    this.renderer.render(this.scene, this.camera);
+    this.stats.calls = this.renderer.info.render.calls;
+    this.stats.triangles = this.renderer.info.render.triangles;
+  }
+
+  /** Draw calls and triangles of the car's last frame (for the perf log). */
+  readonly stats = { calls: 0, triangles: 0 };
+
+  onRemove(): void {
+    this.rig?.dispose();
+  }
+}
+
+export { maplibregl };

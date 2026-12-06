@@ -1535,7 +1535,7 @@ private fun MoreWithGithubRow() {
 }
 
 internal const val KOFI_URL = "https://ko-fi.com/deviloufr"
-private const val PROJECT_URL = "https://github.com/dennyangelo/Astra"
+private const val PROJECT_URL = "https://github.com/dennyangelo/Project-Astra"
 private const val TELEGRAM_URL = "https://t.me/Dashwheel"
 /** A Google Play listing, the package name appended (the Play edition's own, and the companion's). */
 internal const val PLAY_LISTING = "https://play.google.com/store/apps/details?id="
