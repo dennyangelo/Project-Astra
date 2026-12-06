@@ -240,7 +240,13 @@ internal fun DashboardPage(
     val itemsNow by rememberUpdatedState(pageItems)
     val hostView = LocalView.current
     BoxWithConstraints(
-        modifier = Modifier.fillMaxSize().padding(6.dp).onGloballyPositioned { coords ->
+        // Leave safe edge insets for Pixel left/right inward Back/Forward swipes and bottom-up Action Bar.
+        modifier = Modifier.fillMaxSize().padding(
+            start = if (inSplitMode) 6.dp else 18.dp,
+            end = if (inSplitMode) 6.dp else 18.dp,
+            top = 8.dp,
+            bottom = if (inSplitMode) 6.dp else 18.dp
+        ).onGloballyPositioned { coords ->
             // The page in sight, for the Blueprint start-up animation: a page beside it is clipped away.
             if (!StartSplash.collecting || coords.boundsInWindow().width < coords.size.width * 0.9f) return@onGloballyPositioned
             val origin = IntArray(2).also { hostView.getLocationOnScreen(it) }
@@ -805,7 +811,11 @@ internal fun TileContent(
             } else Box(
                 modifier = Modifier.fillMaxSize().background(DashColors.Card)
             ) {
-                MapLibrePanel(modifier = Modifier.fillMaxSize())
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                remember { AstraDrive.load(ctx) }
+                val drive by AstraDrive.enabled.collectAsState()
+                if (drive) AstraDrivePanel(modifier = Modifier.fillMaxSize())
+                else MapLibrePanel(modifier = Modifier.fillMaxSize())
                 // Google Maps / Waze next turn, floated over the MapLibre map.
                 val nav by NavDirections.state.collectAsState()
                 if (nav.active) {

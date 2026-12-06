@@ -1,6 +1,10 @@
 # Names the MTC (Microntek / HCT) family through the debug override and installs the fake firmware
-# for its broadcast relay; Dashwheel is restarted. See README.md.
+# for its broadcast relay; Astra is restarted. See README.md.
+param([string]$Serial)
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\_device.ps1"
+$app = Get-AstraPackage
+if (-not $app) { throw 'Astra is not installed on the emulator: run tools\emulator\unit.ps1 install first.' }
 $root = Resolve-Path "$PSScriptRoot\..\.."
 Push-Location $root
 try {
@@ -8,8 +12,8 @@ try {
     adb wait-for-device
     & .\gradlew.bat :fakeunit:installDebug -q
     adb shell "setprop persist.dashwheel.family MTC"
-    adb shell am force-stop com.openauto.dash
-    adb shell "am start -a android.intent.action.MAIN -c android.intent.category.HOME com.openauto.dash" | Out-Null
+    adb shell am force-stop $app
+    adb shell "am start -a android.intent.action.MAIN -c android.intent.category.HOME $app" | Out-Null
     Write-Host "MTC unit. Try:"
     Write-Host "  adb shell am broadcast -a com.microntek.irkeyDown --ei keyCode 273"
     Write-Host "  adb shell am broadcast -a com.microntek.bootcheck --es class poweroff"

@@ -20,8 +20,8 @@
     <string name="phone_carrier_auto_detail">Bluetooth first, the phone\'s hotspot if Bluetooth finds nobody</string>
     <string name="phone_carrier_bluetooth_detail">No hotspot needed, but big sends like the car picture are slower</string>
     <string name="phone_carrier_wifi_detail">Faster, but the phone\'s hotspot must be on</string>
-    <string name="phone_gps">Use the phone\'s GPS</string>
-    <string name="phone_gps_detail">When the phone is linked, its GPS stands in for this unit\'s: more satellites, a position in seconds</string>
+    <string name="phone_gps">Phone\'s GPS as fallback</string>
+    <string name="phone_gps_detail">This unit\'s own GPS comes first. While it has no position of its own (a garage, a cold start), the phone\'s stands in: more satellites, a position in seconds</string>
     <string name="phone_unit_notifs">Unit notifications</string>
     <string name="phone_unit_notifs_detail">Show this unit’s own notifications, like texts to its SIM, next to the phone’s</string>
     <string name="phone_gps_in_use">In use: %1$d satellites from the phone</string>
@@ -91,4 +91,8 @@
     <string name="phone_keypad_delete">Delete the last digit</string>
     <string name="phone_unit_app">Unit\'s phone app</string>
     <string name="phone_pair_typed">No camera? Type this code in the app</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Connect the phone</string>
+    <string name="phone_connect_profile">Connect %1$s</string>
+    <string name="phone_connect_detail">Looks for %1$s over Bluetooth, or on its hotspot</string>
 </resources>

@@ -248,6 +248,10 @@
     <string name="settings_side_rail_detail">Çubuğun tuşları sürücü tarafında, ekran boyunca dikey durur</string>
     <string name="settings_tabs_nav">Kaydırma yerine sekmeler</string>
     <string name="settings_tabs_nav_detail">Gösterge panellerine yan çubuktan dokunulur; yan çubuk gerekir. Gösterge panellerinin altında bir harita uygulaması varken kendiliğinden gösterilir.</string>
+    <string name="settings_rail_items">Yan çubuk düğmeleri</string>
+    <string name="rail_items_hint">Bir düğmeye dokunarak onu yan çubuktan çıkarın veya geri koyun; sırayı oklar belirler.</string>
+    <string name="rail_items_off">Yan çubuk kapalı: bu düğmeleri kullanmak için yukarıdan açın.</string>
+
     <string name="about_free_open_source">Astra\'in kullanımı ücretsizdir.</string>
     <string name="about_updates_play">Güncellemeler Google Play\'den gelir</string>
     <string name="settings_obd_source_label">OBD okumalarının kaynağı</string>

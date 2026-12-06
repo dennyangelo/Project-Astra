@@ -298,7 +298,7 @@ object LocationFeed {
     internal const val STILL_KMH = 3
 
     private fun onFix(l: Location) {
-        if (DemoMode.isOn) return
+        if (DemoMode.isOn || TrafficTestDrive.isRunning) return
         val gps = l.provider == LocationManager.GPS_PROVIDER
         // The last GPS fix: a network one in between used to take its place, and
         // the GPS step after it was then lost to the trip (one in five or so).

@@ -54,6 +54,17 @@
     <!-- "On my way": the car asks the phone to text a contact its arrival time. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
 
+    <!-- Android 11+ package visibility for background traffic app detection & auto-start. -->
+    <queries>
+        <package android:name="com.waze" />
+        <package android:name="nl.flitsmeister" />
+        <package android:name="nl.flitsmeister.beta" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- The pairing secret lives in this app's preferences: never in a backup,
          nor in a device-to-device transfer (which allowBackup alone doesn't stop on Android 12+). -->
     <!-- largeHeap: a 3D model of the car (From a 3D model, up to 64 MB) is read and drawn on the phone. -->
@@ -84,8 +95,11 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="dashwheel" android:host="pair" />
+                <data android:scheme="astra" android:host="pair" />
                 <!-- A second-screen display's code, read with the phone's own camera app. -->
+                <data android:scheme="astra" android:host="display" />
+                <!-- Codes printed before the app was called Astra: still opened. -->
+                <data android:scheme="dashwheel" android:host="pair" />
                 <data android:scheme="dashwheel" android:host="display" />
             </intent-filter>
         </activity>
@@ -152,6 +166,18 @@
             android:name=".LinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Astra Link in the quick settings, beside Wi-Fi: the link's state, a tap opens the app. -->
+        <service
+            android:name=".AstraLinkTile"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_link"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".PhoneNotificationListener"

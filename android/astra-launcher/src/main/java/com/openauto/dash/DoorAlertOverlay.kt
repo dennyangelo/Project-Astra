@@ -87,12 +87,26 @@ object DoorAlertOverlay {
     /** The open doors the driver tapped away: hidden until one more opens. */
     private val dismissed = MutableStateFlow<Set<String>>(emptySet())
 
-    /** The doors to show, or null when there's no alert: the style picker's made-up ones while it is tried. */
+    /** The doors to show, or null when there's no alert: interactive test first, then preview, then car doors. */
     val alert: StateFlow<McuReader.DoorState?> =
-        combine(RomPopups.replaced, Vehicle.bus.value(K.DOORS), dismissed, AlertPreview.doors, reversingFlow()) { replaced, doors, hidden, preview, reversing ->
+        combine(
+            RomPopups.replaced,
+            Vehicle.bus.value(K.DOORS),
+            dismissed,
+            AlertPreview.doors,
+            Modal3DHost.doorTestState,
+            reversingFlow()
+        ) { args ->
+            @Suppress("UNCHECKED_CAST")
+            val replaced = args[0] as Set<RomPopups.Kind>
+            val doors = args[1] as McuReader.DoorState?
+            @Suppress("UNCHECKED_CAST")
+            val hidden = args[2] as Set<String>
+            val preview = args[3] as McuReader.DoorState?
+            val testDoors = args[4] as McuReader.DoorState?
+            val reversing = args[5] as Boolean
             val open = doors?.openNames().orEmpty()
-            // Held while reversing (the camera comes first), shown after if still open.
-            preview ?: doors.takeIf { RomPopups.Kind.DOORS in replaced && !reversing && open.isNotEmpty() && !hidden.containsAll(open) }
+            testDoors ?: preview ?: doors.takeIf { RomPopups.Kind.DOORS in replaced && !reversing && open.isNotEmpty() && !hidden.containsAll(open) }
         }.stateIn(scope, SharingStarted.Eagerly, null)
 
     // Parked, the design the driver chose stays (the side panel was capped to the
@@ -104,9 +118,10 @@ object DoorAlertOverlay {
     /** The design the alert shows in now: null when there's none. */
     val style: StateFlow<AlertStyle?> =
         onTheMove.styled(
-            combine(alert, AlertStyleStore.styles, UnitSignals.projectionOnScreen) { doors, styles, projected ->
+            combine(alert, AlertStyleStore.styles, UnitSignals.projectionOnScreen, AstraDrive.takesOverAlerts) { doors, styles, projected, inDrive ->
                 // Over CarPlay / Android Auto: the pill, so the projection stays usable.
-                doors?.let { if (projected) AlertStyle.PILL else styles.of(AlertKind.DOORS) }
+                // Astra Drive on screen shows the open doors as its own scene: no pop-up over it.
+                if (inDrive) null else doors?.let { if (projected) AlertStyle.PILL else styles.of(AlertKind.DOORS) }
             }
         )
             .arbitrated(AlertKind.DOORS)
@@ -125,11 +140,13 @@ object DoorAlertOverlay {
             Vehicle.bus.value(K.DOORS).collect { if (it?.anyOpen != true) dismissed.value = emptySet() }
         }
         scope.launch {
-            style.collect { style ->
+            combine(style, Modal3DStyleDb.styleFlow(app)) { s, dbStyle -> s to dbStyle }.collect { (style, dbStyle) ->
                 if (style != null && !Settings.canDrawOverlays(app)) PipAnchor.grantOverlayPermission(app)
                 if (style != null && Settings.canDrawOverlays(app)) {
+                    val use3d = Modal3DHost.use3dDoors(app) && style != AlertStyle.PILL && style != AlertStyle.BANNER
+                    val effectiveStyle = if (use3d && dbStyle.overlayOnScreen) AlertStyle.FULL else style
                     val w = window ?: AlertWindow(app, "doors", AlertKind.DOORS.cardAt.gravity, rank = AlertKind.DOORS.rank).also { window = it }
-                    _showing.value = w.show(style) { DoorAlertContent(style) }
+                    _showing.value = w.show(effectiveStyle, transparentBackdrop = use3d && dbStyle.overlayOnScreen) { DoorAlertContent(effectiveStyle) }
                 } else {
                     window?.hide()
                     _showing.value = false
@@ -139,6 +156,10 @@ object DoorAlertOverlay {
     }
 
     internal fun dismiss() {
+        if (Modal3DHost.doorTestState.value != null) {
+            Modal3DHost.stopDoorTest()
+            return
+        }
         if (AlertPreview.doors.value != null) {
             AlertPreview.stop()
             return
@@ -163,7 +184,11 @@ private fun DoorAlert(doors: McuReader.DoorState, style: AlertStyle) {
     if (Modal3DHost.use3dDoors(context) && style != AlertStyle.PILL && style != AlertStyle.BANNER) {
         Door3DModalWebView(
             doors = doors,
-            onDismiss = { if (Modal3DHost.tapToDismiss(context)) DoorAlertOverlay.dismiss() }
+            style = style,
+            onDismiss = {
+                val testing = Modal3DHost.doorTestState.value != null || AlertPreview.doors.value != null
+                if (testing || Modal3DHost.tapToDismiss(context)) DoorAlertOverlay.dismiss()
+            }
         )
         return
     }

@@ -20,8 +20,8 @@
     <string name="phone_carrier_auto_detail">Önce Bluetooth, Bluetooth kimseyi bulamazsa telefonun hotspot\'u</string>
     <string name="phone_carrier_bluetooth_detail">Hotspot gerekmez, ama araç resmi gibi büyük gönderimler daha yavaştır</string>
     <string name="phone_carrier_wifi_detail">Daha hızlı, ama telefonun hotspot\'u açık olmalı</string>
-    <string name="phone_gps">Telefonun GPS\'ini kullan</string>
-    <string name="phone_gps_detail">Telefon bağlıyken GPS\'i bu ünitenin yerine geçer: daha çok uydu, saniyeler içinde konum</string>
+    <string name="phone_gps">Yedek olarak telefonun GPS\'i</string>
+    <string name="phone_gps_detail">Önce ünitenin kendi GPS\'i sayılır. Kendi konumu yokken (garaj, soğuk start) telefonunki devreye girer: daha çok uydu, saniyeler içinde konum</string>
     <string name="phone_unit_notifs">Ünite bildirimleri</string>
     <string name="phone_unit_notifs_detail">Ünitenin kendi bildirimlerini, örneğin SIM kartına gelen SMS’leri, telefonunkilerin yanında göster</string>
     <string name="phone_gps_in_use">Kullanımda: telefondan %1$d uydu</string>
@@ -91,4 +91,8 @@
     <string name="phone_keypad_delete">Son rakamı sil</string>
     <string name="phone_unit_app">Ünitenin telefon uygulaması</string>
     <string name="phone_pair_typed">Kamera yok mu? Bu kodu uygulamaya yazın</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Telefonu bağla</string>
+    <string name="phone_connect_profile">%1$s bağla</string>
+    <string name="phone_connect_detail">%1$s cihazını Bluetooth ile veya hotspotunda arar</string>
 </resources>

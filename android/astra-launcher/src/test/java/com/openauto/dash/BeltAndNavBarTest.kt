@@ -9,10 +9,12 @@ import org.junit.Test
 class BeltAndNavBarTest {
 
     @Test
-    fun beltReminderOnlyOnTheMove() {
+    fun beltReminderWheneverTheBeltIsUnbuckled() {
+        // Standing still counts too: the modal is what the driver sees, so it is shown either way.
         assertTrue(beltReminder(driverUnbuckled = true, moving = true))
-        assertFalse(beltReminder(driverUnbuckled = true, moving = false))
+        assertTrue(beltReminder(driverUnbuckled = true, moving = false))
         assertFalse(beltReminder(driverUnbuckled = false, moving = true))
+        assertFalse(beltReminder(driverUnbuckled = false, moving = false))
     }
 
     @Test

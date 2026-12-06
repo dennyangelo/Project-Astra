@@ -38,6 +38,17 @@ class MediaNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName in NavDirections.PACKAGES) NavDirections.onPosted(this, sbn)
+        if (com.openauto.dash.link.TrafficText.isSource(sbn.packageName)) {
+            val extras = sbn.notification?.extras
+            val title = extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val body = listOfNotNull(
+                (extras?.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
+                    ?: extras?.getCharSequence(android.app.Notification.EXTRA_TEXT))?.toString(),
+                extras?.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.toString(),
+                extras?.getCharSequenceArray(android.app.Notification.EXTRA_TEXT_LINES)?.joinToString(" ")
+            ).filter { it.isNotBlank() }.joinToString(" ")
+            TrafficReports.fromNotification(this, sbn.packageName, title, body)
+        }
         NotificationFeed.onPosted(this, sbn)
         PlayerNotifications.onPosted(sbn)
     }

@@ -97,7 +97,12 @@ object PhoneGpsShare {
         seen = 0
     }
 
+    /** The last fix sent: where a Flitsmeister or Waze report was seen ([TrafficRelay]). */
+    @Volatile var last: Location? = null
+        private set
+
     private fun send(l: Location) {
+        last = l
         LinkServer.send(
             PhoneFix(
                 lat = l.latitude,

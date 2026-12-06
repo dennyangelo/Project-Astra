@@ -43,8 +43,8 @@ internal object WazeDestination {
         if (!Edition.full) return
         val app = context.applicationContext
         scope.launch {
-            combine(NavDirections.running, DisplayLink.state) { running, link ->
-                running == NavHandoff.WAZE && link is DisplayLinkState.Connected
+            combine(NavDirections.running, DisplayLink.state, ShadowRoute.mapsShown) { running, link, maps ->
+                running == NavHandoff.WAZE && (link is DisplayLinkState.Connected || maps > 0)
             }
                 .distinctUntilChanged()
                 .collectLatest { on -> if (on) watch(app) }

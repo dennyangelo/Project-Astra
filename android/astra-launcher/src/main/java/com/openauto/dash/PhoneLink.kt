@@ -9,12 +9,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +26,7 @@ import android.util.Log
 import android.widget.Toast
 import com.openauto.dash.link.ActionResult
 import com.openauto.dash.link.AgendaSync
+import com.openauto.dash.link.BatteryTestCommand
 import com.openauto.dash.link.CallCommand
 import com.openauto.dash.link.DashShareCode
 import com.openauto.dash.link.ParkingTimer
@@ -61,6 +64,9 @@ import com.openauto.dash.link.RegistrationReader
 import com.openauto.dash.link.RescueCommand
 import com.openauto.dash.link.RescueResult
 import com.openauto.dash.link.TextSent
+import com.openauto.dash.link.TriggerModal
+import com.openauto.dash.vehicle.Source
+import com.openauto.dash.vehicle.SourceKind
 import kotlinx.coroutines.CompletableDeferred
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -79,10 +85,15 @@ import com.openauto.dash.link.ServiceEntries
 import com.openauto.dash.link.StoredPairing
 import com.openauto.dash.link.TypeText
 import com.openauto.dash.link.PhonePointer
+import com.openauto.dash.link.RemoteCarSim
 import com.openauto.dash.link.UnknownPairingException
 import com.openauto.dash.link.RoadScene
 import com.openauto.dash.link.RoadSketch
+import com.openauto.dash.link.CarTelemetry
 import com.openauto.dash.link.inPieces
+import com.openauto.dash.vehicle.K
+import com.openauto.dash.vehicle.Vehicle
+import com.openauto.dash.vehicle.holdAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -103,9 +114,11 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 /*
  * The phone link, head unit side. The driver's phone shares its connection
@@ -136,7 +149,7 @@ enum class LinkCarrier {
     WIFI;
 
     /** The carriers to look for the phone on, in order, [AUTO] spelt out. */
-    internal fun tries(): List<LinkCarrier> = if (this == AUTO) listOf(WIFI, BLUETOOTH) else listOf(this)
+    internal fun tries(): List<LinkCarrier> = if (this == AUTO) listOf(BLUETOOTH, WIFI) else listOf(this)
 
     companion object {
         /** A stored name back; an unknown or missing one is [AUTO]. */
@@ -203,9 +216,20 @@ object PhoneLink {
     private const val PREFS = "phone_link"
     private const val KEY_PHONES = "phones"
     private const val KEY_CARRIER = "carrier"
+    /** The phone the driver chose under "Choose profile" (written by the profile chooser, read by every try). */
+    private const val KEY_ACTIVE_PROFILE = "qf_active_profile_name"
+    /** Set while a new phone is being paired: then the choice above is not in force. */
+    private const val KEY_PAIRING_MODE = "qf_pairing_mode"
+    /** Per pairing: the Bluetooth address its phone answered on, so the other phone's is left alone. */
+    private const val KEY_BLUETOOTH_MAC = "bluetooth_mac_"
     private const val CONNECT_TIMEOUT_MS = 3_000
     /** Bluetooth's connect() has no timeout of its own: a phone that is off or far away would hold it for ~20 s. */
     private const val BLUETOOTH_CONNECT_TIMEOUT_MS = 8_000L
+    /**
+     * In the automatic order the hotspot is next in line, so a phone that is off or far
+     * away gets less of that wait: the link that can carry more comes sooner.
+     */
+    private const val BLUETOOTH_AUTO_TIMEOUT_MS = 4_000L
     /**
      * A Bluetooth device connecting looks for the phone at once, but at most this
      * often: dialling a phone with no companion running connects and drops the radio
@@ -252,10 +276,13 @@ object PhoneLink {
      */
     private const val REFUSALS_TO_FORGET = 3
     private const val REFUSAL_OCCASION_MS = 30 * 60_000L
+    private const val PENDING_GRACE_MS = 3 * 60_000L
+    private const val TELEMETRY_PERIOD_MS = 10_000L
     private const val OUTBOX_SIZE = 64
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
+    @Volatile private var appContext: Context? = null
 
     private val _state = MutableStateFlow<PhoneLinkState>(PhoneLinkState.Unpaired)
     val state: StateFlow<PhoneLinkState> = _state
@@ -275,6 +302,8 @@ object PhoneLink {
     /** The pairing whose QR code is on screen, until a phone uses it. */
     private val _pending = MutableStateFlow<PairingOffer?>(null)
     val pending: StateFlow<PairingOffer?> = _pending
+    /** Keeps a recently displayed QR offer valid briefly after closing the dialog so phone Allow still succeeds. */
+    @Volatile private var recentPending: Pair<PairingOffer, Long>? = null
 
     /**
      * The last try, as a short technical line for the pairing dialog and
@@ -337,6 +366,7 @@ object PhoneLink {
 
     fun start(context: Context) {
         val app = context.applicationContext
+        appContext = app
         synchronized(this) {
             if (started) return
             started = true
@@ -382,35 +412,104 @@ object PhoneLink {
             }
         }
         scope.launch { run(app) }
-        scope.launch(Dispatchers.IO) { listenForPhoneAnnouncements() }
+        scope.launch(Dispatchers.IO) { listenForPhoneAnnouncements(app) }
         scope.launch(Dispatchers.IO) { acceptIncomingPhoneConnections(app) }
         runCatching {
             val profileFilter = IntentFilter("com.astra.dash.ACTION_PROFILE_CHANGED")
             val profileReceiver = object : BroadcastReceiver() {
-                override fun onReceive(c: Context, intent: Intent) {
-                    val current = session
-                    val currentName = (_state.value as? PhoneLinkState.Connected)?.phoneName
-                    if (current != null && currentName != null && isProfileBlocked(app, currentName)) {
-                        current.close()
-                    }
-                    wake.update { it + 1 }
-                }
+                override fun onReceive(c: Context, intent: Intent) = profileChanged(app)
             }
             if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(profileReceiver, profileFilter, Context.RECEIVER_EXPORTED)
             else app.registerReceiver(profileReceiver, profileFilter)
         }
+        // The choice is one setting, and a chooser build that forgets to announce it would
+        // leave the unit on the other phone: the setting itself is what the tries follow.
+        runCatching {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) = profileChanged(app)
+            }
+            app.contentResolver.registerContentObserver(Settings.Global.getUriFor(KEY_ACTIVE_PROFILE), false, observer)
+            app.contentResolver.registerContentObserver(Settings.Global.getUriFor(KEY_PAIRING_MODE), false, observer)
+        }
+    }
+
+    /**
+     * The driver chose another phone, or stopped choosing one: a link to a phone the
+     * choice no longer names ends here, and the phones are looked for the new way at once.
+     * Never unregistered on purpose, like the receiver above: this lives as long as the process.
+     */
+    private fun profileChanged(context: Context) {
+        val current = session
+        val currentName = (_state.value as? PhoneLinkState.Connected)?.phoneName
+        if (current != null && (currentName == null || isProfileBlocked(context, currentName))) current.close()
+        wake.update { it + 1 }
+    }
+
+    /**
+     * The phone the driver picked under "Choose profile", or null when any paired phone
+     * may connect: nothing chosen, or a new phone is being paired right now.
+     */
+    private fun chosenProfile(context: Context): String? {
+        val pairingMode = runCatching {
+            Settings.Global.getString(context.contentResolver, KEY_PAIRING_MODE)
+        }.getOrNull()
+        if (pairingMode == "1") return null
+        val active = runCatching {
+            Settings.Global.getString(context.contentResolver, KEY_ACTIVE_PROFILE)
+        }.getOrNull()?.trim().orEmpty()
+        return active.takeIf { it.isNotEmpty() }
     }
 
     private fun isProfileBlocked(context: Context, deviceName: String): Boolean {
-        val pairingMode = runCatching {
-            android.provider.Settings.Global.getString(context.contentResolver, "qf_pairing_mode")
-        }.getOrNull()
-        if (pairingMode == "1") return false
-        val activeName = runCatching {
-            android.provider.Settings.Global.getString(context.contentResolver, "qf_active_profile_name")
-        }.getOrNull()?.trim().orEmpty()
-        return activeName.isNotEmpty() && !activeName.equals(deviceName.trim(), ignoreCase = true)
+        val active = chosenProfile(context) ?: return false
+        return !active.equals(deviceName.trim(), ignoreCase = true)
     }
+
+    /**
+     * The pairings worth dialling now, for the phone chosen under "Choose profile".
+     *
+     * Dialling the other phone as well is what made the two phones kick each other off
+     * in a loop: every try that reached the other one opened a link (closing the one the
+     * driver's phone was using), heard its name, and was dropped as "another profile
+     * selected" - and the next try, a second and a half later, did the same again.
+     *
+     * A pairing that never linked has no name yet and is kept: it may be the very phone
+     * that was chosen. Two pairings under one name (the companion reinstalled on the same
+     * phone) are one phone, so only the newest is dialled - the older one can only refuse.
+     */
+    internal fun profilePhones(phones: List<PairedPhone>, chosen: String?): List<PairedPhone> {
+        val wanted = chosen?.trim().orEmpty()
+        if (wanted.isEmpty()) return phones
+        val fitting = phones.filter { it.name.isBlank() || it.name.trim().equals(wanted, ignoreCase = true) }
+        val newestPerName = fitting.filter { it.name.isNotBlank() }
+            .groupBy { it.name.trim().lowercase(java.util.Locale.ROOT) }
+            .values.mapNotNull { same -> same.maxByOrNull { it.pairedAt }?.id }
+            .toSet()
+        return fitting.filter { it.name.isBlank() || it.id in newestPerName }
+    }
+
+    /**
+     * Every phone once, the newest pairing kept. A phone paired twice - the
+     * companion reinstalled on it, or a code scanned again - is one phone in the
+     * driver's list, one row in [PhoneProfiles], and one phone dialled: the
+     * newest secret is the one the phone holds, and the older code can only be
+     * refused.
+     */
+    internal fun newestPairingPerPhone(phones: List<PairedPhone>): List<PairedPhone> {
+        val kept = ArrayList<PairedPhone>(phones.size)
+        phones.forEach { phone ->
+            val at = if (phone.name.isBlank()) -1 else kept.indexOfFirst {
+                it.name.isNotBlank() && it.name.trim().equals(phone.name.trim(), ignoreCase = true)
+            }
+            if (at < 0) kept += phone
+            else if (phone.pairedAt >= kept[at].pairedAt) kept[at] = phone
+        }
+        return kept
+    }
+
+    /** [added] paired now: the list with it in place of the phone's older pairings, none beside it. */
+    internal fun withNewestPairing(phones: List<PairedPhone>, added: PairedPhone): List<PairedPhone> =
+        newestPairingPerPhone(phones.filterNot { it.id == added.id } + added)
 
     private fun acceptIncomingPhoneConnections(context: Context) {
         val server = try {
@@ -433,19 +532,32 @@ object PhoneLink {
                     try {
                         sock.tcpNoDelay = true
                         sock.soTimeout = HANDSHAKE_TIMEOUT_MS
-                        val pending = _pending.value
+                        val pending = activePendingOffer()
+                        if (pending != null && sock.inetAddress != null) {
+                            note("${sock.inetAddress?.hostAddress}: incoming connection, checking code")
+                        }
+                        // The choice under "Choose profile" holds here too: a phone it does not
+                        // name cannot prove a pairing (its code is not among these), so it is
+                        // turned away before the link that is up is touched - never kicked off.
                         val candidates = listOfNotNull(pending?.let { PairedPhone(it.id, it.secret, "", 0) to true }) +
-                            _phones.value.map { it to false }
-                        val first = candidates.firstOrNull()
-                        if (first != null) {
-                            val (phone, isPend) = first
-                            val link = SecureChannel.client(
-                                sock.getInputStream(),
-                                sock.getOutputStream(),
-                                phone.id,
-                                phone.secret,
-                                onClose = { runCatching { sock.close() } }
-                            )
+                            profilePhones(_phones.value, chosenProfile(context)).map { it to false }
+                        for ((phone, isPend) in candidates) {
+                            if (linked) break
+                            val link = try {
+                                SecureChannel.client(
+                                    sock.getInputStream(),
+                                    sock.getOutputStream(),
+                                    phone.id,
+                                    phone.secret,
+                                    onClose = { runCatching { sock.close() } }
+                                )
+                            } catch (e: Exception) {
+                                if (pending != null) {
+                                    note("${sock.inetAddress?.hostAddress}: handshake ${e.javaClass.simpleName}")
+                                }
+                                // The phone took the socket away with a refused code: the next one has nothing left to try on.
+                                break
+                            }
                             sock.soTimeout = READ_TIMEOUT_MS
                             val addr = sock.inetAddress
                             if (addr != null) {
@@ -471,21 +583,56 @@ object PhoneLink {
 
     @Volatile private var lastLanPeer: InetAddress? = null
 
-    private fun localLanIp(): String? = runCatching {
-        java.net.NetworkInterface.getNetworkInterfaces()?.toList()
-            ?.filter { it.isUp && !it.isLoopback }
-            ?.flatMap { it.inetAddresses.toList() }
-            ?.firstOrNull { it is java.net.Inet4Address && it.isSiteLocalAddress }
-            ?.hostAddress
-    }.getOrNull()
+    private fun activePendingOffer(nowMs: Long = SystemClock.elapsedRealtime()): PairingOffer? {
+        _pending.value?.let { return it }
+        val (offer, untilMs) = recentPending ?: return null
+        return if (nowMs <= untilMs) offer else {
+            recentPending = null
+            null
+        }
+    }
 
-    private fun listenForPhoneAnnouncements() {
+    private fun localLanIp(context: Context?): String? {
+        val cm = context?.getSystemService(ConnectivityManager::class.java)
+        if (cm != null) {
+            @Suppress("DEPRECATION")
+            val networks = (listOfNotNull(cm.activeNetwork) + cm.allNetworks).distinct()
+            val wifiIp = networks.firstNotNullOfOrNull { network ->
+                val caps = cm.getNetworkCapabilities(network) ?: return@firstNotNullOfOrNull null
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@firstNotNullOfOrNull null
+                cm.getLinkProperties(network)?.linkAddresses
+                    ?.map { it.address }
+                    ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+                    ?.hostAddress
+            }
+            if (wifiIp != null) return wifiIp
+        }
+        return runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback }
+            val wlanFirst = interfaces.sortedBy { if (it.name.startsWith("wlan", ignoreCase = true)) 0 else 1 }
+            wlanFirst.flatMap { it.inetAddresses.toList() }
+                .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+                ?.hostAddress
+        }.getOrNull()
+    }
+
+    private fun listenForPhoneAnnouncements(context: Context) {
+        val multicastLock = runCatching {
+            (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
+                ?.createMulticastLock("AstraUnitDiscovery")
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+        }.getOrNull()
         val udp = try {
             java.net.DatagramSocket(LINK_PORT + 1).apply {
                 reuseAddress = true
                 broadcast = true
             }
         } catch (_: Exception) {
+            runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
             return
         }
         val buf = ByteArray(64)
@@ -507,13 +654,15 @@ object PhoneLink {
         } catch (_: Exception) {
         } finally {
             runCatching { udp.close() }
+            runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
         }
     }
 
     /** A fresh pairing code to show; replaces any previous one. */
     fun beginPairing(context: Context): PairingOffer {
+        recentPending = null
         val base = PairingOffer.create(unitName(context))
-        val offer = PairingOffer(base.id, base.unitName, base.secret, base.kind, base.code, unitIp = localLanIp())
+        val offer = PairingOffer(base.id, base.unitName, base.secret, base.kind, base.code, unitIp = localLanIp(context))
         _pending.value = offer
         wake.update { it + 1 }
         return offer
@@ -533,7 +682,26 @@ object PhoneLink {
     }
 
     fun cancelPairing() {
+        _pending.value?.let { offer ->
+            recentPending = offer to (SystemClock.elapsedRealtime() + PENDING_GRACE_MS)
+        }
         _pending.value = null
+    }
+
+    /**
+     * Looks for the phone now, at the driver's tap (the bar's quick panel, or
+     * Settings, Phone), instead of waiting out the tries' gap - which grows to
+     * two minutes while nobody answers ([retryDelay]). It looks for the phones
+     * the tries look for: the one chosen under "Choose profile", or every
+     * pairing when none is chosen ([profilePhones]).
+     */
+    fun connectNow() {
+        // A link that is up already is the answer this asks for; dialling again would
+        // open a second link to the same phone, and the phone keeps only one.
+        if (session != null) return
+        // Over Bluetooth a wake is rationed (BLUETOOTH_WAKE_GAP_MS): a tap right after one still counts.
+        lastBluetoothWake = SystemClock.elapsedRealtime()
+        wake.update { it + 1 }
     }
 
     fun forget(context: Context, id: String) {
@@ -543,6 +711,7 @@ object PhoneLink {
             session?.close()
             editLists { PhoneLists() }
             _notificationsOn.value = false
+            _trafficStatus.value = null
         }
         refreshIdleState()
     }
@@ -551,6 +720,62 @@ object PhoneLink {
     fun send(message: LinkMessage): Boolean {
         val current = session ?: return false
         return outbox.trySend(current to message).isSuccess
+    }
+
+    /** Current vehicle telemetry snapshot shared by periodic battery updates and RoadWatch frames. */
+    internal fun buildCarTelemetry(
+        speedOverrideKmh: Int? = null,
+        experimental: Boolean = Experiments.on.value
+    ): CarTelemetry {
+        val lights = Vehicle.bus.now(K.LIGHTS).orEmpty()
+        val turn = Vehicle.bus.now(K.INDICATORS)
+        val climate = Vehicle.bus.now(K.CLIMATE)
+        val propVolts = SysProps.get("sys.qf.update_battery_power")?.toIntOrNull()?.div(10.0)?.takeIf { it in 9.0..16.0 }
+        return CarTelemetry(
+            speedKmh = speedOverrideKmh ?: Vehicle.bus.now(K.VEHICLE_SPEED)?.roundToInt(),
+            rpm = Vehicle.bus.now(K.RPM)?.roundToInt(),
+            turnLeft = turn?.left == true,
+            turnRight = turn?.right == true,
+            hazard = CarLight.HAZARD in lights,
+            lights = CarLight.DIPPED in lights || CarLight.MAIN_BEAM in lights || Vehicle.bus.now(K.HEADLIGHTS) == true,
+            experimental = experimental,
+            batteryVolts = Vehicle.bus.now(K.BATTERY_VOLTS) ?: propVolts,
+            accOn = Vehicle.bus.now(K.IGNITION),
+            acBlower = if (climate?.power == true) climate.fan.coerceAtLeast(0) else 0
+        )
+    }
+
+    private suspend fun reportCarTelemetry(link: LinkSession) {
+        val hold = Vehicle.bus.holdAll(
+            listOf(K.BATTERY_VOLTS, K.RPM, K.IGNITION, K.CLIMATE, K.HEADLIGHTS, K.LIGHTS, K.VEHICLE_SPEED)
+        )
+        try {
+            delay(400L)
+            while (currentCoroutineContext().isActive && session === link) {
+                send(buildCarTelemetry())
+                delay(TELEMETRY_PERIOD_MS)
+            }
+        } finally {
+            hold.release()
+        }
+    }
+
+    private suspend fun reportMediaStatus(context: Context, link: LinkSession) {
+        delay(500L)
+        var lastSnapshot: Triple<String, Boolean, Long>? = null
+        var lastSentAt = 0L
+        while (currentCoroutineContext().isActive && session === link) {
+            val ms = CarMediaController.shared(context).mediaState.value
+            val snap = Triple(ms.title, ms.isPlaying, ms.durationMs)
+            val now = SystemClock.elapsedRealtime()
+            val tickEvery = if (ms.isPlaying) 1_500L else 6_000L
+            if (snap != lastSnapshot || now - lastSentAt >= tickEvery) {
+                lastSnapshot = snap
+                lastSentAt = now
+                main.post { if (session === link) UnitRemote.status(context) }
+            }
+            delay(500L)
+        }
     }
 
     fun reply(key: String, text: String) = send(Reply(NotificationFeed.phoneKey(key), text))
@@ -590,10 +815,14 @@ object PhoneLink {
     /** The linked phone was granted Notification access, so its notifications reach the car ([PhoneAbilities]). */
     val notificationsOn: StateFlow<Boolean> = _notificationsOn
 
+    private val _trafficStatus = MutableStateFlow<com.openauto.dash.link.TrafficStatus?>(null)
+    /** Live status of Waze & Flitsmeister background engines on the linked phone. */
+    val trafficStatus: StateFlow<com.openauto.dash.link.TrafficStatus?> = _trafficStatus
+
     private val _mediaSeekOn = MutableStateFlow(false)
     /**
      * The linked phone's player moves on command and reports where it is, so
-     * the car's media tile shows a seek bar and its 5 second buttons
+     * the car's media tile shows a seek bar and its 10 second buttons
      * ([PhoneAbilities.mediaSeek]). False for a companion from before protocol 2.
      */
     val mediaSeekOn: StateFlow<Boolean> = _mediaSeekOn
@@ -671,11 +900,17 @@ object PhoneLink {
         while (scope.isActive) {
             val linkedBefore = linksOpened.get()
             handover.getAndSet(null)?.let { runSession(context, it.gateway, it.link, it.phone, isPending = it.isPending) }
-            val pending = _pending.value
+            val pending = activePendingOffer()
             // The ones marked forgotten too: three refusals can be another driver's
             // phone on three trips (its companion never saw this car), and the
             // pairing was then dropped for good while its own phone still held it.
-            val candidates = listOfNotNull(pending?.let { PairedPhone(it.id, it.secret, "", 0) }) + _phones.value
+            // With a phone chosen under "Choose profile" only that phone is dialled:
+            // the other one answering undid the choice and started the loop of two
+            // phones kicking each other off (see [profilePhones]).
+            val profile = chosenProfile(context)
+            val candidates = listOfNotNull(pending?.let { PairedPhone(it.id, it.secret, "", 0) }) +
+                profilePhones(_phones.value, profile)
+            if (profile != null && candidates.isEmpty() && _phones.value.isNotEmpty()) missProfile(profile)
             var gateway: InetAddress? = null
             var bluetooth = Reach.UNAVAILABLE
             var answered = false
@@ -683,6 +918,8 @@ object PhoneLink {
             if (candidates.isNotEmpty()) for (way in _carrier.value.tries()) {
                 if (answered) break
                 if (way == LinkCarrier.BLUETOOTH) {
+                    // Bluetooth first, as the driver chose; the hotspot is the one that follows.
+                    bluetoothTimeoutMs = if (_carrier.value == LinkCarrier.AUTO) BLUETOOTH_AUTO_TIMEOUT_MS else BLUETOOTH_CONNECT_TIMEOUT_MS
                     bluetooth = dialBluetooth(context, candidates, pending?.id)
                     answered = bluetooth == Reach.ANSWERED
                 } else {
@@ -720,18 +957,26 @@ object PhoneLink {
      * False when nothing answered there at all.
      */
     private fun dial(context: Context, gateway: InetAddress, candidates: List<PairedPhone>, pendingId: String?): Boolean {
+        // With a phone chosen, a refusal elsewhere on the network says nothing about this
+        // pairing: it is that other phone's companion answering with a code of its own.
+        val profile = chosenProfile(context)
         val peers = discoverLanPeers(gateway)
         val targets = (listOfNotNull(lastLanPeer) + peers + listOf(gateway)).distinct()
         val refused = mutableListOf<String>()
         var answered = false
         for (target in targets) {
+            if (handover.get() != null) return true
             for (phone in candidates) {
+                if (handover.get() != null) return true
                 val isPending = phone.id == pendingId
                 when (tryPhone(context, target, phone, isPending)) {
                     Attempt.LINKED -> return true
                     Attempt.REFUSED -> {
-                        answered = true
-                        if (!isPending) refused += phone.id
+                        // Only the gateway (the phone's own hotspot) and the phone's own
+                        // announcement speak for the phone that was chosen: another driver's
+                        // phone on the same network must not slow the tries down.
+                        if (profile == null || target == gateway || target == lastLanPeer) answered = true
+                        if (!isPending && profile == null) refused += phone.id
                     }
                     Attempt.UNREACHABLE -> Unit
                 }
@@ -829,7 +1074,9 @@ object PhoneLink {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return Reach.UNAVAILABLE
         val phones = try {
             if (!adapter.isEnabled) return Reach.UNAVAILABLE
-            bondedPhones(adapter)
+            // With a phone chosen, only the device it answered on before: dialling the other
+            // phone's radio every round is that phone being connected and dropped in the car.
+            bondedPhones(adapter, chosenBluetoothDevices(context, candidates))
         } catch (e: SecurityException) {
             note("Bluetooth: not allowed on this unit")
             return Reach.UNAVAILABLE
@@ -841,7 +1088,9 @@ object PhoneLink {
         runCatching { adapter.cancelDiscovery() }
         var answered = false
         for (device in phones) {
+            if (handover.get() != null) return Reach.ANSWERED
             for (phone in candidates) {
+                if (handover.get() != null) return Reach.ANSWERED
                 val isPending = phone.id == pendingId
                 val what = "Bluetooth ${if (isPending) "new code" else "paired"}"
                 // Our own dial connects the radio link: that "device connected" is not news,
@@ -850,6 +1099,7 @@ object PhoneLink {
                 when (attempt(context, what, null, phone, isPending) { connectBluetooth(device, phone) }) {
                     Attempt.LINKED -> {
                         lastBluetoothPhone = device.address
+                        rememberBluetoothDevice(context, phone.id, device.address)
                         return Reach.ANSWERED
                     }
                     Attempt.REFUSED -> answered = true
@@ -864,18 +1114,45 @@ object PhoneLink {
         return if (answered) Reach.REFUSED else Reach.NOBODY
     }
 
-    /** The paired devices that are phones, the one that linked last first. The OBD adapter and the rest are left alone. */
+    /**
+     * The Bluetooth addresses the phones in [candidates] answered on before, empty when
+     * that is not known yet (or when no phone was chosen): then every paired phone is dialled.
+     */
+    private fun chosenBluetoothDevices(context: Context, candidates: List<PairedPhone>): Set<String> {
+        if (chosenProfile(context) == null) return emptySet()
+        return candidates.mapNotNull { bluetoothDevice(context, it.id) }.toSet()
+    }
+
+    /** The Bluetooth address [pairingId]'s phone answered on last time, if it ever did. */
+    private fun bluetoothDevice(context: Context, pairingId: String): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_BLUETOOTH_MAC + pairingId, null)
+
+    /** Remembers that this pairing's phone answers on [mac], so the other phone's device is left alone. */
+    private fun rememberBluetoothDevice(context: Context, pairingId: String, mac: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_BLUETOOTH_MAC + pairingId, null) == mac) return
+        prefs.edit().putString(KEY_BLUETOOTH_MAC + pairingId, mac).apply()
+    }
+
+    /**
+     * The paired devices that are phones, the one that linked last first. The OBD adapter and
+     * the rest are left alone. [only] narrows it to the addresses of the chosen phone.
+     */
     @SuppressLint("MissingPermission") // a missing grant throws SecurityException, caught below
-    private fun bondedPhones(adapter: BluetoothAdapter): List<BluetoothDevice> =
+    private fun bondedPhones(adapter: BluetoothAdapter, only: Set<String> = emptySet()): List<BluetoothDevice> =
         adapter.bondedDevices.orEmpty()
             .filter { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.PHONE }
+            .filter { only.isEmpty() || it.address in only }
             .sortedByDescending { it.address == lastBluetoothPhone }
+
+    /** [BLUETOOTH_CONNECT_TIMEOUT_MS], or the shorter [BLUETOOTH_AUTO_TIMEOUT_MS] while the hotspot follows. */
+    @Volatile private var bluetoothTimeoutMs = BLUETOOTH_CONNECT_TIMEOUT_MS
 
     @SuppressLint("MissingPermission") // a missing grant throws SecurityException, caught below
     private fun connectBluetooth(device: BluetoothDevice, phone: PairedPhone): Opened {
         val socket = device.createRfcommSocketToServiceRecord(UUID.fromString(LINK_BLUETOOTH_UUID))
         // connect() has no timeout of its own; the guard closes the socket if it takes too long.
-        val guard = IdleGuard(BLUETOOTH_CONNECT_TIMEOUT_MS, { runCatching { socket.close() } }).start()
+        val guard = IdleGuard(bluetoothTimeoutMs, { runCatching { socket.close() } }).start()
         try {
             socket.connect()
             guard.timeoutMs = HANDSHAKE_TIMEOUT_MS.toLong()
@@ -908,6 +1185,15 @@ object PhoneLink {
         _lastAttempt.value = "$time  ${line.trim().take(140)}"
         Log.i(TAG, line)
     }
+
+    /** The chosen profile names no pairing here: said once per choice, not at every try. */
+    private fun missProfile(profile: String) {
+        if (profile == notedProfileMiss) return
+        notedProfileMiss = profile
+        note("profile \"$profile\": no paired phone by that name (pair it again, or choose another profile)")
+    }
+
+    @Volatile private var notedProfileMiss: String? = null
 
     private fun connect(gateway: InetAddress, phone: PairedPhone): LinkSession {
         val socket = Socket()
@@ -981,6 +1267,9 @@ object PhoneLink {
         // The refuels, and what the phone should remind the driver of.
         val fuel = scope.launch { FuelLog.report { send(it) } }
         val news = scope.launch { CarNews.report { send(it) } }
+        val telemetry = scope.launch { reportCarTelemetry(link) }
+        val mediaStatus = scope.launch { reportMediaStatus(context, link) }
+        val carSimSync = scope.launch { reportRemoteCarSim(context, link) }
         // A parking still running: the phone may have missed it, or lost its reminders to a restart.
         ParkingClock.resend(context)
         try {
@@ -1022,6 +1311,9 @@ object PhoneLink {
             drives.cancel()
             fuel.cancel()
             news.cancel()
+            telemetry.cancel()
+            mediaStatus.cancel()
+            carSimSync.cancel()
             link.close()
             if (session === link) session = null
             NotificationFeed.phoneClear()
@@ -1081,6 +1373,7 @@ object PhoneLink {
                 if (isPending) {
                     // The QR code was used: this phone is now paired. A newer code put on screen meanwhile stays.
                     if (_pending.value?.id == phone.id) _pending.value = null
+                    if (recentPending?.first?.id == phone.id) recentPending = null
                     val paired = PairedPhone(phone.id, phone.secret, message.deviceName, System.currentTimeMillis())
                     updatePhones(context) { phones -> phones.filter { it.id != phone.id } + paired }
                 } else {
@@ -1095,7 +1388,7 @@ object PhoneLink {
                         }
                     }
                 }
-                if (isProfileBlocked(context, message.deviceName)) {
+                if (!isPending && isProfileBlocked(context, message.deviceName)) {
                     note("Blocked ${message.deviceName}: another profile selected")
                     session?.close()
                     return
@@ -1138,6 +1431,14 @@ object PhoneLink {
             // Toasts and the voice want the main thread.
             is Destination -> if (CarSyncConfig.wazeRouteSync(context)) CarSyncConfig.handleWazeDestination(context, message)
             is com.openauto.dash.link.WazeStop -> main.post { CarSyncConfig.handleWazeStop(context) }
+            // A camera, the police, a hazard: Flitsmeister or Waze on the phone reported it.
+            is com.openauto.dash.link.TrafficReport -> TrafficReports.fromPhone(context, message)
+            is com.openauto.dash.link.TrafficStatus -> _trafficStatus.value = message
+            // The phone as a remote: volume, player, home (Astra Link's card and Remote screen).
+            is com.openauto.dash.link.UnitControl -> UnitRemote.handle(context, message)
+            is TriggerModal -> main.post { handleRemoteModal(context, message) }
+            is RemoteCarSim -> if (message.fromPhone) main.post { applyRemoteCarSim(context, message) }
+            is BatteryTestCommand -> setBatteryTestMode(message.mode)
             is OpenMedia -> main.post { CarSyncConfig.handleOpenMedia(context, message) }
             is com.openauto.dash.link.MediaQueue -> CarSyncConfig.linkedQueue.value = message
             is DashShareCode -> if (message.code.length <= DashShareCode.MAX_CHARS) DashShare.receive(message.code)
@@ -1175,6 +1476,217 @@ object PhoneLink {
                 DebugLog.note(context, "Rescue ${message.action} refused: not a paired phone")
             }
             else -> Unit
+        }
+    }
+
+    private val batteryTestPublisher by lazy { Vehicle.bus.register(Source("astra.battery_test", SourceKind.DEMO, "Battery test")) }
+    private var batteryTestJob: kotlinx.coroutines.Job? = null
+
+    internal fun doorsFromMask(mask: Int): McuReader.DoorState {
+        val eff = if (mask == 0) (TriggerModal.DOOR_LF or TriggerModal.DOOR_RF) else mask
+        return McuReader.DoorState(
+            frontLeft = (eff and TriggerModal.DOOR_LF) != 0,
+            frontRight = (eff and TriggerModal.DOOR_RF) != 0,
+            rearLeft = (eff and TriggerModal.DOOR_LR) != 0,
+            rearRight = (eff and TriggerModal.DOOR_RR) != 0,
+            tailgate = (eff and TriggerModal.DOOR_TAIL) != 0,
+            bonnet = (eff and TriggerModal.DOOR_BONNET) != 0
+        )
+    }
+
+    internal fun beltsFromMask(mask: Int): IntArray = IntArray(5) { idx ->
+        if ((mask and (1 shl idx)) != 0) 1 else 0
+    }
+
+    private fun handleRemoteModal(context: Context, msg: TriggerModal) {
+        when (msg.kind) {
+            TriggerModal.Kind.DOORS -> Modal3DHost.startDoorTest(doorsFromMask(msg.mask))
+            TriggerModal.Kind.BELT -> Modal3DHost.startBeltTest(beltsFromMask(msg.mask))
+            TriggerModal.Kind.RADAR -> {
+                val sample = when (msg.option) {
+                    1 -> CarBox.sampleRadarFront()
+                    2 -> CarBox.sampleRadarAll()
+                    else -> CarBox.sampleRadar()
+                }
+                AlertPreview.showRadar(sample, persistent = true)
+            }
+            TriggerModal.Kind.REVERSE -> {
+                val layout = when (msg.option) {
+                    1 -> ReverseLayout.CAMERA
+                    2 -> ReverseLayout.RADAR
+                    else -> ReverseLayout.BOTH
+                }
+                ReverseView.tryIt(layoutOverride = layout, includeFront = true, persistent = true)
+            }
+            TriggerModal.Kind.SCENE -> {
+                val (mode, args) = when (msg.option) {
+                    0 -> "deuren" to "{\"doors\":[1,0,0,0,0,1]}"
+                    1 -> "gordels" to "{\"seats\":[1,0,0,0,0]}"
+                    2 -> "shutdown" to null
+                    3 -> "interieur" to null
+                    4 -> "idle" to null
+                    5 -> "stoplight" to null
+                    6 -> "emergency" to null
+                    7 -> "signaal" to null
+                    else -> "nav_drive" to null
+                }
+                AstraDrive.testScene(mode, args)
+            }
+            TriggerModal.Kind.TEST_DRIVE -> {
+                when (msg.option) {
+                    1 -> TrafficTestDrive.start(context)
+                    0 -> TrafficTestDrive.stop()
+                    else -> TrafficTestDrive.toggle(context)
+                }
+            }
+            TriggerModal.Kind.DISMISS_ALL -> {
+                Modal3DHost.stopDoorTest()
+                Modal3DHost.stopBeltTest()
+                AlertPreview.stop()
+                ReverseView.stopTrying()
+            }
+        }
+    }
+
+    @Volatile private var applyingRemoteSim = false
+
+    private fun currentRemoteCarSimSnapshot(context: Context): RemoteCarSim {
+        val s = CarSim.state.value
+        val p = AstraDrive.prefs(context)
+        var mask = 0
+        if (s.doors.frontLeft) mask = mask or TriggerModal.DOOR_LF
+        if (s.doors.frontRight) mask = mask or TriggerModal.DOOR_RF
+        if (s.doors.rearLeft) mask = mask or TriggerModal.DOOR_LR
+        if (s.doors.rearRight) mask = mask or TriggerModal.DOOR_RR
+        if (s.doors.tailgate) mask = mask or TriggerModal.DOOR_TAIL
+        if (s.doors.bonnet) mask = mask or TriggerModal.DOOR_BONNET
+        return RemoteCarSim(
+            on = s.on,
+            ignition = s.ignition,
+            lamps = s.lamps.name,
+            frontFog = s.frontFog,
+            rearFog = s.rearFog,
+            turn = s.turn.name,
+            brake = s.brake,
+            handbrake = s.handbrake,
+            gear = s.gear.name,
+            speedKmh = s.speedKmh,
+            steeringDeg = s.steeringDeg,
+            doorMask = mask,
+            beltOpen = s.beltOpen,
+            pdcRear = s.pdcRear,
+            acOn = s.acOn,
+            tempC = s.tempC,
+            fan = s.fan,
+            testDrive = TrafficTestDrive.isRunning,
+            mapTheme = p[AstraDrive.MAP_THEME] ?: "astra",
+            mapMusic = p[AstraDrive.MAP_MUSIC],
+            musicLights = p[AstraDrive.MUSIC_LIGHTS],
+            ambientMode = p[AstraDrive.AMBIENT_MODE] ?: "auto",
+            carScale = p[AstraDrive.CAR_SCALE],
+            paint = p[AstraDrive.PAINT] ?: "#0d1016",
+            plate = p[AstraDrive.PLATE] ?: "MAXIMUS",
+            fromPhone = false
+        )
+    }
+
+    private fun applyRemoteCarSim(context: Context, msg: RemoteCarSim) {
+        applyingRemoteSim = true
+        try {
+            val lamps = runCatching { CarSim.Lamps.valueOf(msg.lamps) }.getOrDefault(CarSim.Lamps.OFF)
+            val turn = runCatching { CarSim.Turn.valueOf(msg.turn) }.getOrDefault(CarSim.Turn.OFF)
+            val gear = runCatching { CarSim.Shift.valueOf(msg.gear) }.getOrDefault(CarSim.Shift.P)
+            val doors = McuReader.DoorState(
+                frontLeft = (msg.doorMask and TriggerModal.DOOR_LF) != 0,
+                frontRight = (msg.doorMask and TriggerModal.DOOR_RF) != 0,
+                rearLeft = (msg.doorMask and TriggerModal.DOOR_LR) != 0,
+                rearRight = (msg.doorMask and TriggerModal.DOOR_RR) != 0,
+                tailgate = (msg.doorMask and TriggerModal.DOOR_TAIL) != 0,
+                bonnet = (msg.doorMask and TriggerModal.DOOR_BONNET) != 0,
+            )
+            CarSim.update {
+                it.copy(
+                    on = msg.on,
+                    ignition = msg.ignition,
+                    lamps = lamps,
+                    frontFog = msg.frontFog,
+                    rearFog = msg.rearFog,
+                    turn = turn,
+                    brake = msg.brake,
+                    handbrake = msg.handbrake,
+                    gear = gear,
+                    speedKmh = msg.speedKmh,
+                    steeringDeg = msg.steeringDeg,
+                    doors = doors,
+                    beltOpen = msg.beltOpen,
+                    pdcRear = msg.pdcRear,
+                    acOn = msg.acOn,
+                    tempC = msg.tempC,
+                    fan = msg.fan,
+                )
+            }
+            if (msg.testDrive && !TrafficTestDrive.isRunning) {
+                TrafficTestDrive.start(context)
+            } else if (!msg.testDrive && TrafficTestDrive.isRunning) {
+                TrafficTestDrive.stop()
+            }
+            AstraDrive.load(context)
+            val p = AstraDrive.prefs(context)
+            if ((p[AstraDrive.MAP_THEME] ?: "astra") != msg.mapTheme) AstraDrive.set(context, AstraDrive.MAP_THEME, msg.mapTheme)
+            if (kotlin.math.abs(p[AstraDrive.MAP_MUSIC] - msg.mapMusic) > 0.01f) AstraDrive.set(context, AstraDrive.MAP_MUSIC, msg.mapMusic)
+            if (kotlin.math.abs(p[AstraDrive.MUSIC_LIGHTS] - msg.musicLights) > 0.01f) AstraDrive.set(context, AstraDrive.MUSIC_LIGHTS, msg.musicLights)
+            if ((p[AstraDrive.AMBIENT_MODE] ?: "auto") != msg.ambientMode) AstraDrive.set(context, AstraDrive.AMBIENT_MODE, msg.ambientMode)
+            if (kotlin.math.abs(p[AstraDrive.CAR_SCALE] - msg.carScale) > 0.05f) AstraDrive.set(context, AstraDrive.CAR_SCALE, msg.carScale)
+            if ((p[AstraDrive.PAINT] ?: "#0d1016") != msg.paint) AstraDrive.set(context, AstraDrive.PAINT, msg.paint)
+            if ((p[AstraDrive.PLATE] ?: "MAXIMUS") != msg.plate) AstraDrive.set(context, AstraDrive.PLATE, msg.plate)
+        } finally {
+            applyingRemoteSim = false
+        }
+    }
+
+    private suspend fun reportRemoteCarSim(context: Context, link: LinkSession) {
+        kotlinx.coroutines.flow.combine(CarSim.state, TrafficTestDrive.active, AstraDrive.changes) { _, _, _ ->
+            currentRemoteCarSimSnapshot(context)
+        }.collect { snap ->
+            if (!applyingRemoteSim) {
+                link.send(snap)
+            }
+        }
+    }
+
+    private fun setBatteryTestMode(mode: BatteryTestCommand.Mode) {
+        batteryTestJob?.cancel()
+        batteryTestJob = null
+        if (mode == BatteryTestCommand.Mode.LIVE) {
+            batteryTestPublisher.put(K.BATTERY_VOLTS, null)
+            batteryTestPublisher.put(K.RPM, null)
+            return
+        }
+        val baseVolts = (Vehicle.bus.now(K.BATTERY_VOLTS) ?: 12.38).coerceIn(12.05, 12.68)
+        batteryTestJob = scope.launch {
+            val startMs = SystemClock.elapsedRealtime()
+            while (currentCoroutineContext().isActive) {
+                val sec = ((SystemClock.elapsedRealtime() - startMs) / 1000.0).coerceAtLeast(0.0)
+                when (mode) {
+                    BatteryTestCommand.Mode.IDLE_DRAIN -> {
+                        val v = (((baseVolts - (sec * 0.015 % 0.85)).coerceAtLeast(11.55)) * 100.0).roundToInt() / 100.0
+                        batteryTestPublisher.put(K.BATTERY_VOLTS, v, ttlMs = 3_000L)
+                        batteryTestPublisher.put(K.RPM, 0.0, ttlMs = 3_000L)
+                    }
+                    BatteryTestCommand.Mode.ENGINE_STARTED -> {
+                        val v = when {
+                            sec < 2.0 -> 10.85
+                            sec < 5.0 -> 13.45 + (sec - 2.0) * 0.24
+                            else -> 14.22 - ((sec.toInt() % 3) * 0.02)
+                        }
+                        val rounded = (v * 100.0).roundToInt() / 100.0
+                        batteryTestPublisher.put(K.BATTERY_VOLTS, rounded, ttlMs = 3_000L)
+                        batteryTestPublisher.put(K.RPM, if (sec < 2.0) 260.0 else 860.0, ttlMs = 3_000L)
+                    }
+                    BatteryTestCommand.Mode.LIVE -> Unit
+                }
+                delay(1_000L)
+            }
         }
     }
 
@@ -1247,12 +1759,19 @@ object PhoneLink {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
         @Suppress("DEPRECATION") // allNetworks: the Wi-Fi network may not be the default one.
         val networks = listOfNotNull(cm.activeNetwork) + cm.allNetworks
-        return networks.distinct().firstNotNullOfOrNull { network ->
-            val caps = cm.getNetworkCapabilities(network) ?: return@firstNotNullOfOrNull null
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@firstNotNullOfOrNull null
+        val wifiNetworks = networks.distinct().filter { network ->
+            cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        wifiNetworks.firstNotNullOfOrNull { network ->
             cm.getLinkProperties(network)?.routes
                 ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
                 ?.gateway
+                ?.also { hotspotNetwork = network }
+        }?.let { return it }
+        return wifiNetworks.firstNotNullOfOrNull { network ->
+            cm.getLinkProperties(network)?.linkAddresses
+                ?.map { it.address }
+                ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
                 ?.also { hotspotNetwork = network }
         }
     }

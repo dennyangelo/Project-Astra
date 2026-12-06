@@ -20,8 +20,8 @@
     <string name="phone_carrier_auto_detail">Először Bluetooth, a telefon hotspotja, ha a Bluetooth senkit sem talál</string>
     <string name="phone_carrier_bluetooth_detail">Nem kell hotspot, de a nagy küldések, például az autó képe, lassabbak</string>
     <string name="phone_carrier_wifi_detail">Gyorsabb, de a telefon hotspotjának bekapcsolva kell lennie</string>
-    <string name="phone_gps">A telefon GPS-ének használata</string>
-    <string name="phone_gps_detail">Ha a telefon csatlakozik, annak GPS-e helyettesíti az egységét: több műhold, pozíció másodpercek alatt</string>
+    <string name="phone_gps">A telefon GPS-e tartalékként</string>
+    <string name="phone_gps_detail">Először a készülék saját GPS-e számít. Amíg nincs saját pozíciója (garázs, hidegindítás), a telefoné lép be: több műhold, pozíció másodpercek alatt</string>
     <string name="phone_unit_notifs">Az egység értesítései</string>
     <string name="phone_unit_notifs_detail">Az egység saját értesítései, például a SIM-kártyájára érkező SMS-ek, a telefonéi mellett</string>
     <string name="phone_gps_in_use">Használatban: %1$d műhold a telefonról</string>
@@ -91,4 +91,8 @@
     <string name="phone_keypad_delete">Az utolsó számjegy törlése</string>
     <string name="phone_unit_app">A készülék telefon alkalmazása</string>
     <string name="phone_pair_typed">Nincs kamera? Írja be ezt a kódot az alkalmazásban</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Telefon csatlakoztatása</string>
+    <string name="phone_connect_profile">%1$s csatlakoztatása</string>
+    <string name="phone_connect_detail">Bluetoothon vagy a hotspotján keresi: %1$s</string>
 </resources>

@@ -99,8 +99,9 @@ internal object EmbeddedApp {
 
     private const val TAG = "EmbeddedApp"
 
-    /** Google Maps, the one app the tile shows for now. */
+    /** Google Maps and YouTube packages hostable on virtual tile/stage displays. */
     const val MAPS_PACKAGE = "com.google.android.apps.maps"
+    const val YOUTUBE_PACKAGE = "com.google.android.youtube"
 
     // DisplayManager.VIRTUAL_DISPLAY_FLAG_*: the app's content only, never a
     // mirror, and the app closed with the display instead of thrown onto the
@@ -312,6 +313,14 @@ internal object EmbeddedApp {
     fun restartInTile(packageName: String): Boolean =
         holds(packageName) && hosts[packageName]?.restart() == true
 
+    /** Opens [intent] on [packageName]'s virtual display if ready, or queues it until the display comes up. */
+    fun openOrQueue(packageName: String, intent: Intent): Boolean {
+        val h = hosts[packageName] ?: return false
+        return if (h.open(intent)) true else {
+            h.queueIntent(intent)
+            true
+        }
+    }
     /** Opens [intent] in [packageName]'s tile when it runs in one ([Host.open]); false otherwise. */
     fun openInside(packageName: String, intent: Intent): Boolean =
         holds(packageName) && hosts[packageName]?.open(intent) == true
@@ -1534,6 +1543,13 @@ internal object EmbeddedApp {
             show(s, shownWidth, shownHeight, shownDpi)
         }
 
+        @Volatile
+        private var pendingLaunchIntent: Intent? = null
+
+        fun queueIntent(intent: Intent) {
+            pendingLaunchIntent = Intent(intent)
+        }
+
         /**
          * Hands [intent] (guidance to a place...) to the app on its tile, on
          * the tile's display, rather than full screen over the dashboard;
@@ -2014,7 +2030,8 @@ internal object EmbeddedApp {
                 }
                 return
             }
-            val intent = AppLauncher.launchIntent(context, packageName)
+            val intent = pendingLaunchIntent?.also { pendingLaunchIntent = null }
+                ?: AppLauncher.launchIntent(context, packageName)
             if (intent == null) {
                 _status.value = Status.MISSING
                 return

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="traffic_voice">Meldingen van Flitsmeister &amp; Waze</string>
+    <string name="traffic_voice_detail">Flitsers, politie en gevaar die Flitsmeister of Waze melden (op je telefoon via Astra Link, of Waze op de unit) komen als kaart in beeld, op de kaart en worden hardop uitgesproken.</string>
+    <string name="traffic_say_in">%1$s over %2$s</string>
+    <string name="traffic_say_ahead">%1$s verderop</string>
+    <string name="traffic_section">Trajectcontrole</string>
+    <string name="traffic_mobile_camera">Mobiele flitser</string>
+    <string name="traffic_red_light">Roodlichtcamera</string>
+    <string name="traffic_fixed_camera">Flitspaal</string>
+    <string name="traffic_police">Politie</string>
+    <string name="traffic_wrong_way">Spookrijder</string>
+    <string name="traffic_emergency">Hulpdienst</string>
+    <string name="traffic_accident">Ongeval</string>
+    <string name="traffic_hazard">Gevaar op de weg</string>
+    <string name="traffic_roadworks">Wegwerkzaamheden</string>
+    <string name="traffic_closure">Weg afgesloten</string>
+    <string name="traffic_jam">File</string>
+</resources>

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Message
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PropaneTank
@@ -56,6 +57,7 @@ internal val SpokenEvent.icon: ImageVector
         SpokenEvent.FAULT_CODES -> Icons.Filled.Build
         SpokenEvent.SPEED_LIMIT -> Icons.Filled.Speed
         SpokenEvent.SPEED_CAMERAS -> Icons.Filled.CameraAlt
+        SpokenEvent.TRAFFIC -> Icons.Filled.LocalPolice
         SpokenEvent.WEATHER -> Icons.Filled.Thunderstorm
         SpokenEvent.MESSAGES -> Icons.AutoMirrored.Filled.Message
         SpokenEvent.LPG -> Icons.Filled.PropaneTank
@@ -68,6 +70,7 @@ internal val SpokenEvent.label: Int
         SpokenEvent.FAULT_CODES -> R.string.voice_faults
         SpokenEvent.SPEED_LIMIT -> R.string.widgets_limit
         SpokenEvent.SPEED_CAMERAS -> R.string.widgets_cam
+        SpokenEvent.TRAFFIC -> R.string.traffic_voice
         SpokenEvent.WEATHER -> R.string.voice_weather
         SpokenEvent.MESSAGES -> R.string.voice_messages
         SpokenEvent.LPG -> R.string.voice_lpg
@@ -80,6 +83,7 @@ internal val SpokenEvent.detail: Int
         SpokenEvent.FAULT_CODES -> R.string.voice_faults_detail
         SpokenEvent.SPEED_LIMIT -> R.string.voice_limit_detail
         SpokenEvent.SPEED_CAMERAS -> R.string.widgets_cam_silent
+        SpokenEvent.TRAFFIC -> R.string.traffic_voice_detail
         SpokenEvent.WEATHER -> R.string.voice_weather_detail
         SpokenEvent.MESSAGES -> R.string.voice_messages_detail
         SpokenEvent.LPG -> R.string.voice_lpg_detail

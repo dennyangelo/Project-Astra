@@ -474,9 +474,24 @@ internal fun AppDrawer(
     }
     // Typing waits for a stop (the drive lock): no search field on the move.
     var query by remember { mutableStateOf("") }
-    val found = remember(apps, query, moving) {
-        val q = query.trim()
-        if (q.isEmpty() || moving) null else apps.filter { it.label.contains(q, ignoreCase = true) }
+    // What typing matches against, lowercased once per app list instead of on every
+    // keystroke: the name and the package, so "youtube" finds it either way.
+    val searchable = remember(apps) {
+        apps.map { Triple(it, it.label.lowercase(), it.packageName.lowercase()) }
+    }
+    val found = remember(searchable, query, moving) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty() || moving) {
+            null
+        } else {
+            searchable
+                .asSequence()
+                .filter { (_, label, pkg) -> label.contains(q) || pkg.contains(q) }
+                // What starts with what was typed comes first, the rest in A-Z.
+                .sortedWith(compareBy({ !it.second.startsWith(q) }, { it.second }))
+                .map { it.first }
+                .toList()
+        }
     }
     // Naming and filing are standing-still work as well: a name is typed and the
     // buttons for it are small, so neither is offered while the car moves.
@@ -548,7 +563,7 @@ internal fun AppDrawer(
             val sections = found == null && mostUsed.isNotEmpty()
             // What the drawer draws: the folders in the driver's order, then the apps in none.
             // A search is one flat answer: a folder's name is not what was typed.
-            val parts = remember(apps, folders, found) {
+            val parts = remember(apps, folders, found == null) {
                 if (found != null) emptyList()
                 else {
                     val byPackage = apps.associateBy { it.packageName }
@@ -621,6 +636,12 @@ internal fun AppDrawer(
                                     }
                                 }
                             }
+                        }
+                    }
+                    // A search is one flat answer: what was found, at once, no headings.
+                    if (found != null) {
+                        items(found, key = { "s:" + it.packageName }) { app ->
+                            AppShortcutTile(app = app, packageName = app.packageName, scale = iconScale, onClick = { onLaunch(app) })
                         }
                     }
                     parts.forEach { (part, inPart) ->

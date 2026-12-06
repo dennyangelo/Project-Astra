@@ -245,6 +245,10 @@
     <string name="settings_side_rail_detail">Die Tasten der Leiste stehen auf der Fahrerseite, am Bildschirmrand</string>
     <string name="settings_tabs_nav">Tabs statt Wischen</string>
     <string name="settings_tabs_nav_detail">Dashboards werden in der Seitenleiste angetippt; braucht die Leiste. Schaltet sich von selbst ein, wenn eine Karten-App unter den Dashboards liegt.</string>
+    <string name="settings_rail_items">Tasten der Seitenleiste</string>
+    <string name="rail_items_hint">Tippe auf eine Taste, um sie aus der Leiste zu nehmen oder zurückzuholen; die Pfeile legen die Reihenfolge fest.</string>
+    <string name="rail_items_off">Die Seitenleiste ist aus: schalte sie oben ein, um diese Tasten zu nutzen.</string>
+
     <string name="about_free_open_source">Astra ist kostenlos nutzbar.</string>
     <string name="about_updates_play">Updates kommen von Google Play</string>
     <string name="settings_obd_source_label">OBD-Werte von</string>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="traffic_voice">Flitsmeister &amp; Waze reports</string>
+    <string name="traffic_voice_detail">Cameras, police and hazards that Flitsmeister or Waze report (on your phone through Astra Link, or Waze on the unit) are shown as a card, put on the map and said out loud.</string>
+    <string name="traffic_say_in">%1$s in %2$s</string>
+    <string name="traffic_say_ahead">%1$s ahead</string>
+    <string name="traffic_section">Section control</string>
+    <string name="traffic_mobile_camera">Mobile speed camera</string>
+    <string name="traffic_red_light">Red light camera</string>
+    <string name="traffic_fixed_camera">Speed camera</string>
+    <string name="traffic_police">Police</string>
+    <string name="traffic_wrong_way">Wrong-way driver</string>
+    <string name="traffic_emergency">Emergency vehicle</string>
+    <string name="traffic_accident">Accident</string>
+    <string name="traffic_hazard">Hazard on the road</string>
+    <string name="traffic_roadworks">Roadworks</string>
+    <string name="traffic_closure">Road closed</string>
+    <string name="traffic_jam">Traffic jam</string>
+</resources>

@@ -10,20 +10,20 @@ object AstraBrandConfig {
     const val APP_NAME = "Astra"
     const val SPLASH_WORDMARK = "ASTRA"
 
-    // Super-dark OLED black surfaces
-    val Background = Color(0xFF020203)
-    val BackgroundTop = Color(0xFF050507)
+    // Pure OLED pitch-black background + subtle Google-style dark elevated surfaces (no strokes)
+    val Background = Color(0xFF000000)
+    val BackgroundTop = Color(0xFF000000)
     val BackgroundBottom = Color(0xFF000000)
-    val Bar = Color(0xFF050507)
-    val Card = Color(0xFF0A0A0E)
-    val CardHi = Color(0xFF14141A)
-    val Line = Color(0x1EFFFFFF)
+    val Bar = Color(0xFF000000)
+    val Card = Color(0xFF040405)
+    val CardHi = Color(0xFF09090C)
+    val Line = Color.Transparent
 
-    // True Astra Red accent palette
-    val AccentRed = Color(0xFFFF0000)
-    val AccentRedHot = Color(0xFFFF2A2A)
-    val AccentRedDark = Color(0xFFB30000)
-    val CriticalRed = Color(0xFFFF3B30)
+    // Astra red #FF1A12 (the LED red of the bar and the ball): never the pinkish #FF1744
+    val AccentRed = Color(0xFFFF1A12)
+    val AccentRedHot = Color(0xFFFF3A1E)
+    val AccentRedDark = Color(0xFFB00A00)
+    val CriticalRed = Color(0xFFFF1A12)
 
     // Typography & secondary tones
     val TextPrimary = Color(0xFFFFFFFF)

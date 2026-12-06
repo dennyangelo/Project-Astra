@@ -287,4 +287,7 @@
     <string name="pair_type">Inkább beírom a kódot</string>
     <string name="pair_type_title">Írja be az autó kódját</string>
     <string name="pair_type_hint">A kód a QR alatt az autó képernyőjén</string>
+    <string name="hotspot_channel">Hotspot az autónak</string>
+    <string name="hotspot_title">Kapcsold be a hotspotot az autónak</string>
+    <string name="hotspot_text">Az autó Bluetoothon csatlakozva van, de nem éri el ezt a telefont. Koppints a hotspot bekapcsolásához, és a kapcsolat wifin jön létre.</string>
 </resources>

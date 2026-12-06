@@ -289,4 +289,7 @@
     <string name="pair_type">Ввести код вручную</string>
     <string name="pair_type_title">Введите код автомобиля</string>
     <string name="pair_type_hint">Код под QR на экране автомобиля</string>
+    <string name="hotspot_channel">Точка доступа для автомобиля</string>
+    <string name="hotspot_title">Включите точку доступа для автомобиля</string>
+    <string name="hotspot_text">Автомобиль подключён по Bluetooth, но не достигает этого телефона. Нажмите, чтобы включить точку доступа, и связь пойдёт по Wi-Fi.</string>
 </resources>

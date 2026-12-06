@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -51,6 +52,38 @@ object CarVoice {
 
     fun setContext(context: Context) {
         appContext = context.applicationContext
+        val p = context.applicationContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE)
+        preset = VoicePreset.entries.firstOrNull { it.name == p.getString("preset", null) } ?: VoicePreset.STANDARD
+        voiceName = p.getString("voice", null)
+        VoicePack.load(context)
+    }
+
+    private const val VOICE_PREFS = "car_voice"
+
+    /** How the voice sounds: its pitch and pace (Settings, Road & voice). */
+    @Volatile var preset: VoicePreset = VoicePreset.STANDARD
+        private set
+    /** The engine's own voice picked by name (a Dutch female, an English male...); null: the engine's choice. */
+    @Volatile var voiceName: String? = null
+        private set
+
+    fun setPreset(context: Context, p: VoicePreset) {
+        preset = p
+        context.applicationContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit().putString("preset", p.name).apply()
+    }
+
+    fun setVoice(context: Context, name: String?) {
+        voiceName = name
+        context.applicationContext.getSharedPreferences(VOICE_PREFS, Context.MODE_PRIVATE).edit().putString("voice", name).apply()
+    }
+
+    /** The engine's voices for [locale]'s language, by name, offline ones first; empty while it starts. Main thread. */
+    fun voicesFor(locale: Locale): List<android.speech.tts.Voice> {
+        val engine = engine() ?: return emptyList()
+        if (!ready) return emptyList()
+        return runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+            .filter { it.locale.language == locale.language }
+            .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.name }))
     }
 
     // Sentences asked for while the car reverses, the driver is on the phone
@@ -103,7 +136,8 @@ object CarVoice {
     private fun interrupt() {
         if (pending.isEmpty() || !reversing && pending.values.any { it.urgent }) return
         val at = SystemClock.elapsedRealtime()
-        held.addAll(0, pending.values.filter { !it.guidance }.map { HeldLine(it.text, it.locale, at, it.urgent) })
+        // distinct: a sentence played from the voice pack is several utterances of one line.
+        held.addAll(0, pending.values.distinct().filter { !it.guidance }.map { HeldLine(it.text, it.locale, at, it.urgent) })
         tts?.stop()
     }
 
@@ -243,14 +277,16 @@ object CarVoice {
             override fun onStart(utteranceId: String?) {
                 main.post {
                     pending[utteranceId]?.started = true
+                    // A voice-pack line: its silence holds the queue while the file plays.
+                    if (utteranceId != null && utteranceId in packFiles) playPackFile(utteranceId)
                     stillTalking()
                 }
             }
             override fun onDone(utteranceId: String?) = releaseFocusWhenQuiet(utteranceId)
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) = releaseFocusWhenQuiet(utteranceId)
+            override fun onError(utteranceId: String?) = releaseFocusWhenQuiet(utteranceId, cut = true)
             // Flushed or stopped before its end: never gets onDone.
-            override fun onStop(utteranceId: String?, interrupted: Boolean) = releaseFocusWhenQuiet(utteranceId)
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = releaseFocusWhenQuiet(utteranceId, cut = true)
         })
         tts = created
         return created
@@ -284,6 +320,18 @@ object CarVoice {
     private fun utter(engine: TextToSpeech, line: Said, mode: Int) {
         val voice = voiceFor(engine, line.locale) ?: return
         if (engine.setLanguage(voice) < TextToSpeech.LANG_AVAILABLE) return
+        // The driver's voice and its sound (Settings, Road & voice), when it speaks this language.
+        voiceName?.let { name ->
+            runCatching { engine.voices?.firstOrNull { it.name == name && it.locale.language == voice.language } }.getOrNull()?.let { engine.voice = it }
+        }
+        engine.setPitch(preset.pitch)
+        engine.setSpeechRate(preset.rate)
+        // The driver's own recordings (VoicePack): those sentences play from their files, in this queue.
+        val segments = appContext?.let { ctx -> runCatching { VoicePack.segments(ctx, line.text) }.getOrNull() }
+        if (segments != null && utterSegments(engine, line, mode, segments)) {
+            rebuilt = false
+            return
+        }
         val id = "carvoice-${nextId++}"
         if (engine.speak(line.text, mode, null, id) == TextToSpeech.SUCCESS) {
             pending[id] = line
@@ -306,6 +354,58 @@ object CarVoice {
         speakNow(line.text, line.locale, line.urgent, line.guidance)
     }
 
+    // Utterance ids that are a voice-pack file's silence, and the file (main thread).
+    private val packFiles = HashMap<String, java.io.File>()
+    private var packPlayer: MediaPlayer? = null
+    private var packPlayerId: String? = null
+
+    /**
+     * [line] cut into [segments]: a sentence with a pack file is a silent
+     * utterance as long as the file, during which the file plays (onStart), the
+     * rest is spoken. All in the engine's queue, so flushing, holds, the ducked
+     * music and the order with other sentences work as for any sentence.
+     */
+    private fun utterSegments(engine: TextToSpeech, line: Said, mode: Int, segments: List<VoicePack.Segment>): Boolean {
+        var m = mode
+        var any = false
+        for (seg in segments) {
+            val id = "carvoice-${nextId++}"
+            val file = seg.file
+            val ms = file?.let { VoicePack.durationMs(it) } ?: 0L
+            val ok = if (file != null && ms > 0) {
+                packFiles[id] = file
+                engine.playSilentUtterance(ms + 80, m, id)
+            } else engine.speak(seg.text, m, null, id)
+            if (ok == TextToSpeech.SUCCESS) {
+                pending[id] = line
+                any = true
+            } else packFiles.remove(id)
+            m = TextToSpeech.QUEUE_ADD
+        }
+        return any
+    }
+
+    private fun playPackFile(id: String) {
+        val file = packFiles[id] ?: return
+        stopPackFile()
+        runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(attributes)
+                setDataSource(file.path)
+                setOnCompletionListener { mp -> if (packPlayer === mp) stopPackFile() }
+                prepare()
+                start()
+            }
+        }.onSuccess { packPlayer = it; packPlayerId = id }
+            .onFailure { Log.w(TAG, "voice pack file ${file.name} did not play: ${it.message}") }
+    }
+
+    private fun stopPackFile() {
+        packPlayer?.let { runCatching { it.stop() }; it.release() }
+        packPlayer = null
+        packPlayerId = null
+    }
+
     private fun inCall(): Boolean {
         val audio = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
         return audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
@@ -326,6 +426,8 @@ object CarVoice {
     // would stay ducked: past [SILENCE_MS] without news, give the focus back.
     private val giveUp = Runnable {
         pending.clear()
+        packFiles.clear()
+        stopPackFile()
         abandonFocus()
     }
 
@@ -337,9 +439,12 @@ object CarVoice {
 
     // Utterance callbacks arrive on a binder thread; hop to main and only let
     // the music back up once nothing else is queued.
-    private fun releaseFocusWhenQuiet(finishedId: String?) {
+    private fun releaseFocusWhenQuiet(finishedId: String?, cut: Boolean = false) {
         main.post {
             pending.remove(finishedId)
+            packFiles.remove(finishedId)
+            // Flushed or stopped (urgent, quiet, a reverse): the file stops with its silence.
+            if (cut && finishedId != null && finishedId == packPlayerId) stopPackFile()
             stillTalking()
             if (pending.isEmpty()) abandonFocus()
         }
@@ -373,4 +478,13 @@ internal fun linesToRelease(held: List<HeldLine>, now: Long): List<HeldLine> {
     val fresh = held.filter { now - it.at <= if (it.guidance) HELD_GUIDANCE_MS else HELD_MAX_MS }
     val turn = fresh.lastOrNull { it.guidance }
     return (listOfNotNull(turn) + fresh.filter { !it.guidance }).distinctBy { it.text }
+}
+
+/** The voice's sound: pitch and pace over the engine's own. */
+enum class VoicePreset(val title: String, val detail: String, val pitch: Float, val rate: Float) {
+    STANDARD("Standard", "The engine's own pitch and pace", 1f, 1f),
+    CALM("Calm", "A little lower and slower, relaxed", 0.92f, 0.88f),
+    QUICK("Quick", "Faster: short alerts over in no time", 1f, 1.25f),
+    DEEP("Deep", "Low and steady", 0.75f, 0.95f),
+    BRIGHT("Bright", "Higher and crisp, cuts through music", 1.22f, 1.05f)
 }

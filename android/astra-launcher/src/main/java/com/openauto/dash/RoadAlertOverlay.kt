@@ -161,19 +161,7 @@ object RoadWatch {
             // And the car's word back to the phone, for the picture and the notes of its recording.
             if (now - telemetryAt >= TELEMETRY_MS) {
                 telemetryAt = now
-                val lights = Vehicle.bus.now(K.LIGHTS).orEmpty()
-                val turn = Vehicle.bus.now(K.INDICATORS)
-                PhoneLink.send(
-                    CarTelemetry(
-                        speedKmh = carKmh,
-                        rpm = Vehicle.bus.now(K.RPM)?.roundToInt(),
-                        turnLeft = turn?.left == true,
-                        turnRight = turn?.right == true,
-                        hazard = CarLight.HAZARD in lights,
-                        lights = CarLight.DIPPED in lights || CarLight.MAIN_BEAM in lights,
-                        experimental = Experiments.on.value
-                    )
-                )
+                PhoneLink.send(PhoneLink.buildCarTelemetry(speedOverrideKmh = carKmh, experimental = Experiments.on.value))
             }
         }
     }

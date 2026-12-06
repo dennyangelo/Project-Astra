@@ -31,6 +31,35 @@ class PhoneGpsRulesTest {
     }
 
     @Test
+    fun aFreshFixIsOneFromTheLastEightSeconds() {
+        assertFalse(PhoneGpsRules.fresh(null))
+        assertTrue(PhoneGpsRules.fresh(0))
+        assertTrue(PhoneGpsRules.fresh(8_000))
+        assertFalse(PhoneGpsRules.fresh(8_001))
+    }
+
+    @Test
+    fun theUnitsOwnGpsAlwaysComesFirst() {
+        // A fix of its own a second ago: the phone does not stand in, however sharp its own is.
+        assertFalse(PhoneGpsRules.standIn(ownAgeMs = 1_000, ownAccuracyM = 12f, phoneAccuracyM = 3f))
+        // Eight seconds old still counts as its own, wide or not.
+        assertFalse(PhoneGpsRules.standIn(ownAgeMs = 8_000, ownAccuracyM = 40f, phoneAccuracyM = 3f))
+    }
+
+    @Test
+    fun thePhoneStandsInOnlyWhereTheUnitHasNoFixOfItsOwn() {
+        // Never had one (a garage on a cold morning): the phone's position beats none.
+        assertTrue(PhoneGpsRules.standIn(ownAgeMs = null, ownAccuracyM = 50f, phoneAccuracyM = 6f))
+        // The last one was a minute ago: the receiver lost the sky.
+        assertTrue(PhoneGpsRules.standIn(ownAgeMs = 60_000, ownAccuracyM = 12f, phoneAccuracyM = 6f))
+        // A wide fix of its own (worse than 50 m) gives way to a much sharper phone fix...
+        assertTrue(PhoneGpsRules.standIn(ownAgeMs = 2_000, ownAccuracyM = 90f, phoneAccuracyM = 6f))
+        // ...but not to one that is barely better, and never to a broken fix.
+        assertFalse(PhoneGpsRules.standIn(ownAgeMs = 2_000, ownAccuracyM = 90f, phoneAccuracyM = 40f))
+        assertFalse(PhoneGpsRules.standIn(ownAgeMs = 2_000, ownAccuracyM = 90f, phoneAccuracyM = -1f))
+    }
+
+    @Test
     fun theFixIsDatedOnThisUnitsClocksByItsAge() {
         // 250 ms old: a quarter second before now on both clocks, whatever the phone's own say.
         assertEquals(9_750_000_000L to 1_790_000_000_000L - 250, PhoneGpsRules.fixTimes(250, 10_000_000_000L, 1_790_000_000_000L))

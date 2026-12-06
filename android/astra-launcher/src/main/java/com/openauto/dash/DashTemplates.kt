@@ -6,6 +6,7 @@ import com.openauto.dash.BuiltinKind.BATTERY
 import com.openauto.dash.BuiltinKind.BREAK_TIMER
 import com.openauto.dash.BuiltinKind.CALENDAR
 import com.openauto.dash.BuiltinKind.CAN_MON
+import com.openauto.dash.BuiltinKind.CAR_3D
 import com.openauto.dash.BuiltinKind.CAR_STATUS
 import com.openauto.dash.BuiltinKind.CLOCK
 import com.openauto.dash.BuiltinKind.COMPASS
@@ -63,7 +64,7 @@ enum class DashTemplate(@StringRes val titleRes: Int, @StringRes val blurbRes: I
     // parking spot) are left to the add sheet.
     DAILY(
         R.string.templates_daily, R.string.templates_daily_blurb, mapOf(
-            1 to TemplatePage(listOf(NAVMAP, NAVIGATION, HOME_WORK, MEDIA), dock = true),
+            1 to TemplatePage(listOf(NAVMAP, CAR_3D, MEDIA), dock = true),
             0 to TemplatePage(listOf(MEDIA, AUDIO, NOTIFICATIONS), preset = TabPreset.MEDIA),
             2 to TemplatePage(listOf(RANGE, OBD_DTC, SERVICE, BATTERY), preset = TabPreset.CAR),
             4 to TemplatePage(listOf(WEATHER, CALENDAR, CLOCK), preset = TabPreset.INFO),

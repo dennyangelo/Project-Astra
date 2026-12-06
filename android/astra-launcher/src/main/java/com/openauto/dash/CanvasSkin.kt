@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -204,14 +205,18 @@ private fun StreetGridStandIn(modifier: Modifier) {
 // --- The rail ------------------------------------------------------------------------------------
 
 /**
- * The rail in the bar's place, at the driver's side: home, apps, music,
- * phone, the OBD link (a dot in its colour), the setup when something is
- * still to allow, and ⋮. The time sits at its foot unless the head unit's
- * own bar already shows it.
+ * The rail in the bar's place, at the driver's side: the buttons the driver
+ * chose (Settings, Dashboard, [RailItems]): home, apps, music, phone, the
+ * phone link, the OBD adapter (a dot in its colour); then the setup when
+ * something is still to allow, and ⋮. The time sits at its foot unless the
+ * head unit's own bar already shows it.
  */
 @Composable
 internal fun CanvasRail(m: TopBarModel, onHome: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    RailItems.setContext(context)
+    val buttons by RailItems.items.collectAsState()
+    var pairing by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -229,14 +234,27 @@ internal fun CanvasRail(m: TopBarModel, onHome: () -> Unit, modifier: Modifier =
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            RailButton(Icons.Filled.Home, stringResource(R.string.dash_page_home), active = m.page == DashboardStore.CENTER, onClick = onHome)
-            RailButton(Icons.Filled.Apps, stringResource(R.string.dash_all_apps), onClick = m.onApps)
-            RailButton(Icons.Filled.MusicNote, stringResource(R.string.apps_kind_media)) { openMusic(context, m.onApps) }
-            RailButton(Icons.Filled.Phone, stringResource(R.string.settings_section_phone)) {
-                // Dashwheel's own phone screen; where none can show, the unit's phone app, else the drawer.
-                PhoneScreen.open(context, m.onApps)
+            buttons.forEach { item ->
+                when (item) {
+                    RailItem.HOME -> RailButton(
+                        Icons.Filled.Home, stringResource(R.string.dash_page_home),
+                        active = m.page == DashboardStore.CENTER, onClick = onHome
+                    )
+                    RailItem.APPS -> RailButton(Icons.Filled.Apps, stringResource(R.string.dash_all_apps), onClick = m.onApps)
+                    RailItem.MUSIC -> RailButton(Icons.Filled.MusicNote, stringResource(R.string.apps_kind_media)) {
+                        openMusic(context, m.onApps)
+                    }
+                    RailItem.PHONE -> RailButton(Icons.Filled.Phone, stringResource(R.string.settings_section_phone)) {
+                        // Dashwheel's own phone screen; where none can show, the unit's phone app, else the drawer.
+                        PhoneScreen.open(context, m.onApps)
+                    }
+                    RailItem.CONNECT -> RailConnectButton(m, onPair = { pairing = true })
+                    RailItem.OBD -> RailButton(
+                        Icons.Filled.DirectionsCar, obdStatusLabel(m.obdConnection),
+                        dot = obdStatusColor(m.obdConnection), onClick = m.onConnectObd
+                    )
+                }
             }
-            RailButton(Icons.Filled.DirectionsCar, obdStatusLabel(m.obdConnection), dot = obdStatusColor(m.obdConnection), onClick = m.onConnectObd)
         }
         Spacer(Modifier.height(10.dp))
         if (m.setupPending) {
@@ -249,6 +267,54 @@ internal fun CanvasRail(m: TopBarModel, onHome: () -> Unit, modifier: Modifier =
             Text(m.clock, color = DashColors.TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = fixedSp(17f), style = Tabular, maxLines = 1)
         }
     }
+    // Over the dashboard, its own window: the code the companion app scans ([PhonePairingDialog]).
+    if (pairing) PhonePairingDialog(onDismiss = { pairing = false })
+}
+
+/**
+ * The phone link's own button (Astra Link, not Android Auto). One tap looks
+ * for the phone chosen under "Choose profile" now, over Bluetooth or on its
+ * hotspot, instead of waiting out the silent retry; with no phone paired it
+ * pairs one; once the link is up it says whose phone it is and the tap opens
+ * Settings, where the phone can be forgotten. The dot says how it stands:
+ * green with the phone there, amber while it is still to come up.
+ */
+@Composable
+private fun RailConnectButton(m: TopBarModel, onPair: () -> Unit) {
+    val context = LocalContext.current
+    val link by PhoneLink.state.collectAsState()
+    val paired by PhoneLink.phones.collectAsState()
+    val up = link as? PhoneLinkState.Connected
+    val label = when {
+        up != null -> stringResource(R.string.phone_status_connected, up.phoneName)
+        paired.isEmpty() -> stringResource(R.string.phone_pair)
+        else -> CarSyncConfig.activeProfile(context)?.let { stringResource(R.string.phone_connect_profile, it) }
+            ?: stringResource(R.string.phone_connect)
+    }
+    RailButton(
+        Icons.Filled.PhoneAndroid,
+        label,
+        tint = when {
+            up != null -> DashColors.Good
+            paired.isEmpty() -> DashColors.TextPrimary
+            else -> DashColors.Warning
+        },
+        dot = when {
+            up != null -> DashColors.Good
+            paired.isEmpty() -> null
+            else -> DashColors.Warning
+        },
+        onClick = {
+            when {
+                up != null -> m.onSettings()
+                paired.isEmpty() -> onPair()
+                else -> {
+                    PhoneLink.connectNow()
+                    android.widget.Toast.makeText(context, R.string.phone_status_searching, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    )
 }
 
 @Composable

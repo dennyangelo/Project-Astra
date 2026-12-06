@@ -287,6 +287,25 @@ internal class StartSplashView(
         val logo = back(prog(t, 2.2f, 0.6f))
         if (logo > 0) mark(c, cx, gy - 10 * s, 110 * s * logo)
         drawText(c, BRAND, cx, gy + 90 * s, 34 * s, Color.WHITE, ease(prog(t, 2.6f, 0.6f)), bold)
+        // Subtle Astra J red silhouette + twin DRL wings below the tach ring.
+        val carAlpha = ease(prog(t, 0.7f, 1.1f)) * (1f - 0.35f * dim)
+        if (carAlpha > 0f) {
+            val cw = min(w * 0.62f, 340 * s)
+            val cyCar = gy + 150 * s
+            softSpot(c, cx, cyCar, cw * 0.55f, 0.28f, alpha(RED, 0.24f * carAlpha))
+            stroke.color = alpha(RED, 0.85f * carAlpha)
+            stroke.strokeWidth = 2.6f * s
+            stroke.setShadowLayer(10 * s, 0f, 0f, alpha(RED, 0.7f * carAlpha))
+            path.reset()
+            path.moveTo(cx - cw * 0.48f, cyCar + 14 * s)
+            path.cubicTo(cx - cw * 0.42f, cyCar - 8 * s, cx - cw * 0.24f, cyCar - 26 * s, cx - cw * 0.04f, cyCar - 28 * s)
+            path.cubicTo(cx + cw * 0.16f, cyCar - 29 * s, cx + cw * 0.34f, cyCar - 12 * s, cx + cw * 0.48f, cyCar + 10 * s)
+            path.lineTo(cx + cw * 0.45f, cyCar + 18 * s)
+            path.lineTo(cx - cw * 0.46f, cyCar + 18 * s)
+            path.close()
+            c.drawPath(path, stroke)
+            stroke.clearShadowLayer()
+        }
         // The warning lamps, all on for a moment as at key-on.
         val bulb = prog(t, 0.4f, 1.6f)
         val lit = if (bulb < 0.1f) 0.12f + 8.8f * bulb else if (bulb < 0.7f) 1f else 1f - 0.88f * clamp((bulb - 0.7f) / 0.3f)
@@ -614,10 +633,10 @@ internal class StartSplashView(
         private const val FRAME_MS = 16L
         private const val HORIZON = 0.52f
         private const val TEAL = 0xFFFF2A2A.toInt()
-        private const val BLUE = 0xFFFF0000.toInt()
+        private const val BLUE = 0xFFFF1A12.toInt()
         private const val VIOLET = 0xFF990000.toInt()
         private const val INK = 0xFFFFFFFF.toInt()
-        private const val RED = 0xFFFF0000.toInt()
+        private const val RED = 0xFFFF1A12.toInt()
         private const val AMBER = 0xFFFFB84D.toInt()
         private val TILE_COLORS = intArrayOf(TEAL, BLUE, VIOLET)
         private val SAMPLE_WIDE = listOf(

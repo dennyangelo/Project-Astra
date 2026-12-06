@@ -25,11 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay5
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Button
@@ -147,7 +147,11 @@ internal fun MediaCard(
                         }
                         .clip(artShape)
                         .background(Brush.linearGradient(listOf(accent, accent2)))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), artShape),
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), artShape)
+                        .clickable {
+                            if (hasAccess) MediaMapStage.openMediaStage(context)
+                            else CarMediaController.openNotificationAccessSettings(context)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     if (art != null) {
@@ -247,7 +251,7 @@ internal fun MediaCard(
 
                 Spacer(Modifier.height(12.dp))
 
-                // Five controls: previous / 5 s back / play / 5 s forward / next.
+                // Five controls: previous / 10 s back / play / 10 s forward / next.
                 // The two seek buttons only show for a player that seeks and has
                 // a length (a track, a video); a live stream has nothing to skip
                 // in, and the firmware's Bluetooth app has no seek at all.
@@ -273,7 +277,7 @@ internal fun MediaCard(
                         )
                         if (seekable) {
                             GlassRoundButton(
-                                icon = Icons.Filled.Replay5,
+                                icon = Icons.Filled.Replay10,
                                 contentDescription = stringResource(R.string.info_media_rewind),
                                 size = step,
                                 iconSize = stepIcon,
@@ -289,7 +293,7 @@ internal fun MediaCard(
                         )
                         if (seekable) {
                             GlassRoundButton(
-                                icon = Icons.Filled.Forward5,
+                                icon = Icons.Filled.Forward10,
                                 contentDescription = stringResource(R.string.info_media_forward),
                                 size = step,
                                 iconSize = stepIcon,

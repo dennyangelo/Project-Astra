@@ -99,6 +99,24 @@ internal fun ReverseViewSheet(onDismiss: () -> Unit) {
             stringResource(R.string.reverse_switch_detail),
             checked = on
         ) { ReverseView.setOn(context, it) }
+
+        SettingsSection("Preview elke optie (sluit alleen met Sluit)")
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SheetButton("Camera + Radar") { ReverseView.tryIt(ReverseLayout.BOTH, includeFront = true, persistent = true) }
+            SheetButton("Alleen Camera", primary = false) { ReverseView.tryIt(ReverseLayout.CAMERA, includeFront = true, persistent = true) }
+            SheetButton("Alleen Radar", primary = false) { ReverseView.tryIt(ReverseLayout.RADAR, includeFront = true, persistent = true) }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SheetButton("Grond", primary = false) { ReverseView.tryIt(ReverseLayout.BOTH, ReverseRadarLook.GROUND, includeFront = true, persistent = true) }
+            SheetButton("Vlak", primary = false) { ReverseView.tryIt(ReverseLayout.BOTH, ReverseRadarLook.PLAIN, includeFront = true, persistent = true) }
+            SheetButton("Alert-stijl", primary = false) { ReverseView.tryIt(ReverseLayout.BOTH, ReverseRadarLook.ALERT, includeFront = true, persistent = true) }
+        }
         if (on && !SplitAccessibilityService.isConnected) {
             Text(stringResource(R.string.reverse_needs_access), color = DashColors.Warning, style = MaterialTheme.typography.bodySmall)
         }

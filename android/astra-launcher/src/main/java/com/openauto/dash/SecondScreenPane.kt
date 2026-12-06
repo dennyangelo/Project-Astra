@@ -123,7 +123,9 @@ private fun SecondScreenSettings() {
     val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val text = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString(throwOnInvalidSequence = false) } }.getOrNull()
-        val line = text?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("dashwheel://") }
+        val line = text?.lineSequence()?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("astra://") || it.startsWith("dashwheel://") }
+
         val ok = line != null && DisplayLink.pair(context, line)
         val name = DisplayLink.displays.value.lastOrNull()?.name.orEmpty()
         Toast.makeText(

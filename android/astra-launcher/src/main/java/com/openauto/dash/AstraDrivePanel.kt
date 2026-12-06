@@ -1,0 +1,718 @@
+package com.openauto.dash
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.location.Location
+import android.media.audiofx.Visualizer
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import com.openauto.dash.link.TrafficKind
+import com.openauto.dash.vehicle.K
+import com.openauto.dash.vehicle.Vehicle
+import com.openauto.dash.vehicle.ignitionFlow
+import com.openauto.dash.vehicle.reversingFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.maplibre.geojson.Point
+import org.maplibre.navigation.core.models.DirectionsRoute
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Astra Drive: the 3D navigation in the map tile (assets/astra3d/drive, built from
+ * PA\08_3D_Scenes\astra-3d-drive). A MapLibre GL JS map with the Astra rig drawn into the same
+ * WebGL context: close-in chase camera, the destination building in red with its house number,
+ * lane arrows, traffic lights, Waze / Flitsmeister reports and the emergency-lane guide.
+ *
+ * One WebView for the whole app, kept while the tile comes and goes (the map, the car and the
+ * shaders stay warm). Astra feeds it the GPS, its own route ([InAppNav]), the reports, the car's
+ * signals and the music's bass; the page asks Astra to navigate when the driver searches in it.
+ * Calls are queued per channel and only the newest of each is sent, and only while it is on screen.
+ */
+internal object AstraDrive {
+    private const val TAG = "AstraDrive"
+    const val URL = "file:///android_asset/astra3d/drive/drive.html"
+    private const val PREFS = "astra_drive"
+
+    // ---- settings ------------------------------------------------------------------------------
+
+    val ENABLED = PrefKey.Bool("enabled", true)
+    /** Sharpness: pixels per screen pixel (supersampling); the unit's 160 dpi screen needs 1.5 to look clean. */
+    val QUALITY = PrefKey.FloatKey("sharpness", 1.5f)
+    val MOTION_BLUR = PrefKey.FloatKey("motion_blur", 0.35f)
+    val TRANSITION_MS = PrefKey.IntKey("transition_ms", 1600)
+    val PITCH = PrefKey.IntKey("camera_pitch", 66)
+    val ZOOM = PrefKey.FloatKey("camera_zoom", 20.5f)
+    val CAR_SCALE = PrefKey.FloatKey("car_scale", 2.2f)
+    val PLATE = PrefKey.Text("plate", "MAXIMUS")
+    val PAINT = PrefKey.Text("paint", "#0d1016")
+    /** "astra" = dark red, brighter with height (the old map's look); else one colour. */
+    val BUILDING_COLOR = PrefKey.Text("buildings", "astra")
+    val ROUTE_COLOR = PrefKey.Text("route_color", "#ff1a12")
+    val MUSIC_LIGHTS = PrefKey.FloatKey("music_lights", 0.7f)
+    val MAP_THEME = PrefKey.Text("map_theme", "astra")
+    val MAP_MUSIC = PrefKey.FloatKey("map_music", 0f)
+    val AMBIENT_MODE = PrefKey.Text("ambient_mode", "auto")
+    val TRAFFIC_LIGHTS = PrefKey.Bool("traffic_lights", true)
+    val REPORTS = PrefKey.Bool("reports", true)
+    val EMERGENCY_GUIDE = PrefKey.Bool("emergency_guide", true)
+    val STEER_INVERT = PrefKey.Bool("steer_invert", false)
+    /** Open doors, an open belt and the engine switched off as full-screen scenes in the map, not as pop-ups. */
+    val SCENES = PrefKey.Bool("scenes", true)
+
+    private val _enabled = MutableStateFlow(true)
+    /** Whether the map tile shows Astra Drive (else the flat MapLibre map). */
+    val enabled: StateFlow<Boolean> = _enabled
+    private val _changes = MutableStateFlow(0)
+    /** Bumps on every settings change, for the settings page and the page's prefs. */
+    val changes: StateFlow<Int> = _changes
+    private var loaded = false
+    private val _scenes = MutableStateFlow(true)
+    private val _onScreen = MutableStateFlow(false)
+
+    /**
+     * Astra Drive is on screen and shows the doors / belt itself: the pop-ups ([DoorAlertOverlay],
+     * [BeltAlertOverlay]) stay away. Only while the tile is really visible: with Waze or another
+     * app in front they come as before.
+     */
+    val takesOverAlerts: StateFlow<Boolean> =
+        combine(_enabled, _scenes, _onScreen) { on, scenes, shown -> on && scenes && shown }
+            .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SharingStarted.Eagerly, false)
+
+    /** A scene asked for from the settings (mode, args JSON), played over everything for [TEST_SCENE_MS]. */
+    private val _test = MutableStateFlow<Pair<String, String?>?>(null)
+    private var testJob: Job? = null
+    private const val TEST_SCENE_MS = 9_000L
+
+    /**
+     * Plays one scene in the map tile to see it: it starts once the tile is on screen (the settings
+     * close first), runs [TEST_SCENE_MS] and goes back to the map with the normal transition.
+     */
+    fun testScene(mode: String, argsJson: String? = null) {
+        testJob?.cancel()
+        _test.value = null
+        testJob = scope.launch {
+            _onScreen.first { it }
+            delay(600) // the settings' closing animation first
+            _test.value = mode to argsJson
+            delay(TEST_SCENE_MS)
+            _test.value = null
+        }
+    }
+
+    fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun load(context: Context) {
+        if (loaded) return
+        loaded = true
+        _enabled.value = prefs(context)[ENABLED]
+        _scenes.value = prefs(context)[SCENES]
+    }
+
+    fun <T> set(context: Context, key: PrefKey<T>, value: T) {
+        prefs(context).edit().put(key, value).apply()
+        if (key === ENABLED) _enabled.value = value as Boolean
+        if (key === SCENES) _scenes.value = value as Boolean
+        _changes.value++
+        if (key === MUSIC_LIGHTS || key === MAP_MUSIC) {
+            val p = prefs(context)
+            if (p[MUSIC_LIGHTS] > 0.01f || p[MAP_MUSIC] > 0.01f) {
+                if (host != null) beat.start(context)
+            } else {
+                beat.stop()
+            }
+        }
+        appContext?.let { queue("prefs", "AstraDrive.setPrefs(${prefsJson(it)})") }
+    }
+
+    private fun prefsJson(context: Context): String {
+        val p = prefs(context)
+        val zoom = p[ZOOM].toDouble()
+        return JSONObject()
+            .put("quality", p[QUALITY].toDouble())
+            .put("motionBlur", p[MOTION_BLUR].toDouble())
+            .put("transitionMs", p[TRANSITION_MS])
+            .put("pitch", p[PITCH])
+            .put("zoomSlow", zoom)
+            .put("zoomFast", zoom - 1.0)
+            .put("carScale", p[CAR_SCALE].toDouble())
+            .put("plate", p[PLATE] ?: "")
+            .put("paint", p[PAINT] ?: "#0d1016")
+            .put("buildingColor", p[BUILDING_COLOR] ?: "astra")
+            .put("routeColor", p[ROUTE_COLOR] ?: "#ff1a12")
+            .put("musicLights", p[MUSIC_LIGHTS].toDouble())
+            .put("mapTheme", p[MAP_THEME] ?: "astra")
+            .put("mapMusic", p[MAP_MUSIC].toDouble())
+            .put("ambientMode", p[AMBIENT_MODE] ?: "auto")
+            .put("trafficLights", p[TRAFFIC_LIGHTS])
+            .put("showReports", p[REPORTS])
+            .put("emergencyGuide", p[EMERGENCY_GUIDE])
+            .put("language", runCatching { InAppNav.locale(context).language }.getOrDefault("nl"))
+            .toString()
+    }
+
+    // ---- the WebView ---------------------------------------------------------------------------
+
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var appContext: Context? = null
+    private var webView: WebView? = null
+    private var host: FrameLayout? = null
+    private var ready = false
+    private var feedsStarted = false
+    private val beat = Beat()
+
+    /** Per channel the newest call; [sent] what the page already has (cleared when it loads again). */
+    private val latest = LinkedHashMap<String, String>().apply {
+        // the order they are sent in: prefs before anything is drawn, the route before its destination
+        for (c in listOf("prefs", "location", "route", "destination", "reports", "emergency", "car", "scene", "climate")) put(c, "")
+    }
+    private val sent = HashMap<String, String>()
+
+    fun attach(container: FrameLayout) {
+        val wv = ensureWebView(container.context)
+        if (wv.parent !== container) {
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            container.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        host = container
+        _onScreen.value = container.isShown && container.windowVisibility == View.VISIBLE
+        wv.onResume()
+        flush()
+        val p = prefs(container.context)
+        if (p[MUSIC_LIGHTS] > 0f || p[MAP_MUSIC] > 0f) beat.start(container.context)
+    }
+
+    /** The tile's container really visible (window shown, not covered by another app's activity). */
+    fun visibility(container: FrameLayout, visible: Boolean) {
+        if (host === container || !visible) _onScreen.value = visible && host === container
+    }
+
+    fun detach(container: FrameLayout) {
+        if (host !== container) return
+        host = null
+        _onScreen.value = false
+        beat.stop()
+        webView?.let { wv ->
+            if (wv.parent === container) container.removeView(wv)
+            wv.onPause()
+        }
+    }
+
+    /** Frees the map (100+ MB) when memory runs short and the tile is not on screen. */
+    fun trimMemory(level: Int) {
+        if (host == null && Astra3DStage.shouldTrimForLevel(level)) main.post { if (host == null) destroy("trimMemory $level") }
+    }
+
+    private fun destroy(why: String) {
+        val wv = webView ?: return
+        Log.i(TAG, "WebView released ($why)")
+        webView = null
+        ready = false
+        sent.clear()
+        (wv.parent as? ViewGroup)?.removeView(wv)
+        runCatching { wv.destroy() }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun ensureWebView(context: Context): WebView {
+        webView?.let { return it }
+        val app = context.applicationContext
+        appContext = app
+        load(app)
+        queue("prefs", "AstraDrive.setPrefs(${prefsJson(app)})")
+        startFeeds()
+        // debug builds: chrome://inspect over adb, to profile the page on the unit's own GPU
+        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+        val wv = WebView(app).apply {
+            setBackgroundColor(Color.BLACK)
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // the search field needs Android focus and the keyboard (see Bridge.keyboard)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = true
+            @Suppress("DEPRECATION")
+            settings.allowFileAccessFromFileURLs = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.setSupportZoom(false)
+            settings.builtInZoomControls = false
+            settings.displayZoomControls = false
+            addJavascriptInterface(Bridge(), "AstraDriveHost")
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                    // the page's own lines come through Bridge.log; here only what went wrong
+                    if (msg.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        Log.d(TAG, "${msg.message()} (${msg.sourceId().substringAfterLast('/')}:${msg.lineNumber()})")
+                    }
+                    return true
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    ready = false
+                    sent.clear()
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    Log.w(TAG, "render process gone (didCrash=${detail?.didCrash()})")
+                    val again = host
+                    destroy("renderProcessGone")
+                    // on screen: start over at once, the next frame
+                    if (again != null) main.post { if (host === again || host == null) attach(again) }
+                    return true
+                }
+            }
+        }
+        webView = wv
+        wv.loadUrl(URL)
+        return wv
+    }
+
+    /** Called by the page (on its JS thread). */
+    private class Bridge {
+        @JavascriptInterface
+        fun ready() {
+            main.post { ready = true; sent.clear(); flush() }
+        }
+
+        /** The driver picked a place in the page's search bar: Astra routes and guides (voice, cluster). */
+        @JavascriptInterface
+        fun navigate(lat: Double, lon: Double, label: String?): Boolean {
+            val context = appContext ?: return false
+            val here = LocationFeed.location.value ?: return false
+            scope.launch {
+                val dest = Point.fromLngLat(lon, lat)
+                val route = withContext(Dispatchers.IO) {
+                    runCatching {
+                        valhallaRoute(Point.fromLngLat(here.longitude, here.latitude), dest, InAppNav.locale(context).language)
+                            .routes.firstOrNull()
+                    }.onFailure { Log.w(TAG, "route failed", it) }.getOrNull()
+                }
+                val started = route != null && InAppNav.start(context, route, dest, label)
+                if (!started) js("AstraDrive.toast(${JSONObject.quote("Geen route gevonden")})")
+            }
+            return true
+        }
+
+        /**
+         * The search bar's places, fetched here (the page's own fetch is refused from file://).
+         * Photon first (as-you-type, house numbers), Nominatim when Photon is down; the answer
+         * goes back as Photon GeoJSON through AstraDrive.searchResults([id], json).
+         */
+        @JavascriptInterface
+        fun search(id: Int, query: String?, lat: Double, lon: Double) {
+            val q = query?.trim().orEmpty()
+            if (q.length < 2) return
+            scope.launch {
+                val json = withContext(Dispatchers.IO) {
+                    runCatching { photon(q, lat, lon) }
+                        .recoverCatching { Log.w(TAG, "photon: ${it.message}"); nominatim(q, lat, lon) }
+                        .onFailure { Log.w(TAG, "search failed: ${it.message}") }
+                        .getOrNull()
+                }
+                js("AstraDrive.searchResults($id,${JSONObject.quote(json ?: "")})")
+            }
+        }
+
+        /** The page's search field got focus: the WebView takes Android focus and the keyboard comes up. */
+        @JavascriptInterface
+        fun keyboard(show: Boolean) {
+            main.post {
+                val wv = webView ?: return@post
+                val imm = wv.context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                if (show) {
+                    wv.requestFocus()
+                    imm.showSoftInput(wv, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                } else {
+                    imm.hideSoftInputFromWindow(wv.windowToken, 0)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stop() {
+            main.post { InAppNav.stop() }
+        }
+
+        @JavascriptInterface
+        fun log(msg: String?) {
+            Log.d(TAG, msg ?: "")
+        }
+    }
+
+    private fun httpGet(url: String): String {
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", OVERPASS_AGENT).build()
+        Http.client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
+            return r.body?.string() ?: throw java.io.IOException("empty")
+        }
+    }
+
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+    private fun photon(q: String, lat: Double, lon: Double): String =
+        httpGet("https://photon.komoot.io/api/?q=${enc(q)}&lat=$lat&lon=$lon&limit=6&lang=default")
+
+    /** Nominatim's answer in Photon's shape, so the page reads one format. */
+    private fun nominatim(q: String, lat: Double, lon: Double): String {
+        val box = String.format(java.util.Locale.US, "%.4f,%.4f,%.4f,%.4f", lon - 1.0, lat + 0.7, lon + 1.0, lat - 0.7)
+        val arr = JSONArray(httpGet("https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&viewbox=$box&bounded=0&q=${enc(q)}"))
+        val features = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val a = o.optJSONObject("address") ?: JSONObject()
+            val props = JSONObject()
+                .put("name", o.optString("name").ifEmpty { o.optString("display_name").substringBefore(',') })
+                .put("street", a.optString("road"))
+                .put("housenumber", a.optString("house_number"))
+                .put("postcode", a.optString("postcode"))
+                .put("city", a.optString("city").ifEmpty { a.optString("town").ifEmpty { a.optString("village") } })
+            features.put(
+                JSONObject().put("type", "Feature").put("properties", props)
+                    .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(o.optString("lon").toDouble()).put(o.optString("lat").toDouble())))
+            )
+        }
+        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+    }
+
+    private fun queue(channel: String, call: String) {
+        latest[channel] = call
+        flush()
+    }
+
+    private fun flush() {
+        val wv = webView ?: return
+        if (!ready || host == null) return
+        for ((channel, call) in latest) {
+            if (call.isEmpty() || sent[channel] == call) continue
+            sent[channel] = call
+            wv.evaluateJavascript(call, null)
+        }
+    }
+
+    private fun js(call: String) {
+        if (ready && host != null) webView?.evaluateJavascript(call, null)
+    }
+
+    // ---- the feeds -----------------------------------------------------------------------------
+
+    private fun startFeeds() {
+        if (feedsStarted) return
+        feedsStarted = true
+        startSceneFeed()
+        startClimateFeed()
+        scope.launch {
+            combine(LocationFeed.location, LocationFeed.headingDeg) { l, h -> l to h }.collect { (loc, tracked) ->
+                if (loc == null) return@collect
+                // where the car points: the tracked heading (kept while it stands, also over a restart), else the GPS's
+                val heading = tracked?.toDouble()?.toString()
+                    ?: if (loc.hasBearing() && loc.speed > 0.8f) loc.bearing.toDouble().toString() else "null"
+                queue("location", "AstraDrive.location(${loc.latitude},${loc.longitude},$heading,${loc.speed})")
+                updateEmergency(loc, TrafficReports.spots.value)
+            }
+        }
+        scope.launch {
+            var routeKey: DirectionsRoute? = null
+            InAppNav.guidance.collect { g ->
+                if (g == null || g.arrived) {
+                    if (routeKey != null) {
+                        routeKey = null
+                        latest["destination"] = ""
+                        sent.remove("destination")
+                        queue("route", "AstraDrive.clearRoute()")
+                    }
+                    return@collect
+                }
+                if (g.route === routeKey) return@collect
+                routeKey = g.route
+                val geometry = g.route.geometry ?: return@collect
+                queue("route", "AstraDrive.route(${JSONObject.quote(geometry)},${JSONObject.quote(stepsJson(g.route))})")
+                val name = g.name.orEmpty()
+                queue(
+                    "destination",
+                    "AstraDrive.destination(${g.destination.latitude()},${g.destination.longitude()},${JSONObject.quote(name)},${JSONObject.quote(houseNumber(name))})"
+                )
+            }
+        }
+        scope.launch {
+            TrafficReports.spots.collect { spots ->
+                val arr = JSONArray()
+                for (s in spots) {
+                    val lat = s.lat ?: continue
+                    val lng = s.lng ?: continue
+                    arr.put(JSONObject().put("lat", lat).put("lon", lng).put("kind", s.kind.name.lowercase()).put("label", s.text))
+                }
+                queue("reports", "AstraDrive.reports(${JSONObject.quote(arr.toString())})")
+                LocationFeed.location.value?.let { updateEmergency(it, spots) }
+            }
+        }
+        scope.launch {
+            val bus = Vehicle.bus
+            val flows: List<Flow<Any?>> = listOf(
+                reversingFlow(),
+                bus.value(K.HEADLIGHTS),
+                bus.value(K.LIGHTS),
+                bus.value(K.INDICATORS),
+                bus.value(K.STEERING_ANGLE),
+                bus.value(K.IGNITION),
+                bus.value(K.DOORS),
+                bus.value(K.DRIVER_BELT),
+                bus.value(K.BRAKE),
+                CarSim.state,
+                TrafficTestDrive.active,
+            )
+            combine(flows) { it.toList() }.distinctUntilChanged().collect { v ->
+                val ctx = appContext ?: return@collect
+                val o = JSONObject().put("reverse", v[0] == true)
+                val lights = (v[2] as? List<*>).orEmpty()
+                o.put(
+                    "headlights",
+                    when {
+                        CarLight.MAIN_BEAM in lights -> 1.45
+                        v[1] == true || CarLight.DIPPED in lights -> 0.88
+                        CarLight.SIDELIGHTS in lights -> 0.38
+                        else -> 0.0
+                    }
+                )
+                o.put("hazard", CarLight.HAZARD in lights)
+                val ind = v[3] as? com.openauto.dash.vehicle.Indicators
+                o.put("turnLeft", ind?.left == true).put("turnRight", ind?.right == true)
+                val wheel = v[4] as? Double
+                if (wheel != null) {
+                    // steering-wheel degrees to road-wheel degrees (Astra J: about 15.8 : 1), + = left
+                    val sign = if (prefs(ctx)[STEER_INVERT]) -1 else 1
+                    o.put("steerDeg", (max(-34.0, min(34.0, sign * wheel / 15.8)) * 10).roundToInt() / 10.0)
+                } else {
+                    o.put("steerDeg", JSONObject.NULL)
+                }
+                (v[5] as? Boolean)?.let { o.put("ignition", it) }
+                (v[6] as? McuReader.DoorState)?.let { d ->
+                    o.put("doors", JSONObject().put("fl", d.frontLeft).put("fr", d.frontRight).put("rl", d.rearLeft)
+                        .put("rr", d.rearRight).put("tailgate", d.tailgate).put("bonnet", d.bonnet))
+                }
+                // what the car says about the driver's belt (absent: it says nothing): readable over DevTools
+                (v[7] as? Boolean)?.let { o.put("beltOpen", it) }
+                // the simulator or CAN deceleration on: its brake, and a SIM badge on the map
+                (v[8] as? Boolean)?.let { o.put("brake", if (it) 1 else 0) }
+                val simState = v[9] as? CarSim.State
+                val simOn = simState?.on == true || TrafficTestDrive.isRunning
+                o.put("sim", simOn)
+                o.put("turnExplicit", simState?.on == true && simState.turn != CarSim.Turn.OFF)
+                queue("car", "AstraDrive.car(${JSONObject.quote(o.toString())})")
+            }
+        }
+    }
+
+    /** A climate change (temperatures, fan, A/C) as a card over the map, while [ClimateOverlay] has one up. */
+    private fun startClimateFeed() {
+        scope.launch {
+            ClimateOverlay.alert.collect { c ->
+                if (c == null) { queue("climate", "AstraDrive.climate(null)"); return@collect }
+                fun t(v: ClimateTemp): String = when (v) {
+                    ClimateTemp.Low -> "LO"; ClimateTemp.High -> "HI"; ClimateTemp.None -> "–"
+                    is ClimateTemp.Degrees -> if (v.value % 1f == 0f) "${v.value.toInt()}°" else String.format(java.util.Locale.US, "%.1f°", v.value)
+                }
+                val o = JSONObject().put("left", t(c.left)).put("right", if (c.dual) t(c.right) else JSONObject.NULL)
+                    .put("fan", c.fan).put("ac", c.ac).put("auto", c.auto).put("recirc", c.recirculation)
+                    .put("defrost", c.frontDefrost).put("on", c.power)
+                queue("climate", "AstraDrive.climate(${JSONObject.quote(o.toString())})")
+            }
+        }
+    }
+
+    /** Which full-screen scene the page shows: the engine off, then an open door, then an open belt, else the map. */
+    private fun startSceneFeed() {
+        scope.launch {
+            combine(DoorAlertOverlay.alert, BeltAlertOverlay.forScene, ignitionFlow(), _scenes, _test) { doors, belt, ignition, scenes, test ->
+                fun b(v: Boolean) = if (v) 1 else 0
+                when {
+                    test != null -> "AstraDrive.scene(${JSONObject.quote(test.first)}" + (test.second?.let { ",${JSONObject.quote(it)}" } ?: "") + ")"
+                    !scenes -> "AstraDrive.scene('nav_drive')"
+                    ignition == false -> "AstraDrive.scene('shutdown')"
+                    doors != null -> {
+                        val a = JSONArray(listOf(b(doors.frontLeft), b(doors.frontRight), b(doors.rearLeft), b(doors.rearRight), b(doors.bonnet), b(doors.tailgate)))
+                        "AstraDrive.scene('deuren',${JSONObject.quote(JSONObject().put("doors", a).toString())})"
+                    }
+                    belt -> "AstraDrive.scene('gordels',${JSONObject.quote(JSONObject().put("seats", JSONArray(listOf(1, 0, 0, 0, 0))).toString())})"
+                    else -> "AstraDrive.scene('nav_drive')"
+                }
+            }.distinctUntilChanged().collect { queue("scene", it) }
+        }
+    }
+
+    /** An emergency vehicle reported within 1.5 km (ahead, or right behind us): the lane guide. */
+    private var emergencyOn = false
+    private fun updateEmergency(here: Location, spots: List<TrafficSpot>) {
+        val near = spots.firstOrNull { s ->
+            if (s.kind != TrafficKind.EMERGENCY || s.lat == null || s.lng == null) return@firstOrNull false
+            val d = FloatArray(2)
+            Location.distanceBetween(here.latitude, here.longitude, s.lat, s.lng, d)
+            val ahead = !here.hasBearing() || abs(((d[1] - here.bearing + 540f) % 360f) - 180f) < 100f
+            d[0] < 1500f && (ahead || d[0] < 300f)
+        }
+        if (near == null && !emergencyOn) return
+        emergencyOn = near != null
+        // NL / BE / DE: make way to the right; on a motorway the left lane goes left ("vrije baan")
+        val motorway = here.speed > 22f
+        val text = when {
+            near == null -> ""
+            motorway -> "Hulpdienst nadert: maak een vrije baan"
+            else -> "Hulpdienst nadert: ga naar rechts"
+        }
+        queue("emergency", "AstraDrive.emergency(${near != null},'right',${JSONObject.quote(text)})")
+    }
+
+    /** The page's steps, OSRM-shaped: where each maneuver is, what it is, and its lanes. */
+    private fun stepsJson(route: DirectionsRoute): String {
+        val out = JSONArray()
+        runCatching {
+            for (leg in route.legs.orEmpty()) for (step in leg.steps.orEmpty()) {
+                val m = step.maneuver
+                val lanes = JSONArray()
+                step.intersections?.firstOrNull()?.lanes?.forEach { l ->
+                    lanes.put(JSONObject().put("indications", JSONArray(l.indications.orEmpty())).put("valid", l.valid == true))
+                }
+                out.put(
+                    JSONObject()
+                        .put("name", step.name ?: "")
+                        .put("ref", step.ref ?: "")
+                        .put(
+                            "maneuver", JSONObject()
+                                .put("location", JSONArray().put(m.location.longitude).put(m.location.latitude))
+                                .put("type", m.type?.text ?: "turn")
+                                .put("modifier", m.modifier?.text ?: JSONObject.NULL)
+                                .put("instruction", m.instruction ?: "")
+                        )
+                        .put("intersections", JSONArray().put(JSONObject().put("lanes", lanes)))
+                )
+            }
+        }.onFailure { Log.w(TAG, "steps", it) }
+        return out.toString()
+    }
+
+    /** "Prinsengracht 263-A, Amsterdam" → "263-A": what the destination building shows. */
+    internal fun houseNumber(label: String): String =
+        Regex("""(?<![\d/])(\d{1,5}(?:\s?-?\s?[A-Za-z](?![A-Za-z]))?(?:-\d{1,4})?)\b""")
+            .find(label.substringBefore(','))?.value?.replace(" ", "") ?: ""
+
+    // ---- the music's bass, for the tail lights -------------------------------------------------
+
+    /** The output mix's low end (40–160 Hz), 0..1 against its own recent peak, about 20 times a second. */
+    private class Beat {
+        private var viz: Visualizer? = null
+        private var peak = 1f
+        private var last = 0f
+        private var warned = false
+
+        fun start(context: Context) {
+            if (viz != null) return
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+            viz = runCatching {
+                Visualizer(0).apply {
+                    setCaptureSize(512)
+                    setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(v: Visualizer?, w: ByteArray?, rate: Int) = Unit
+                        override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
+                            if (fft != null) onFft(fft, samplingRate / 1000)
+                        }
+                    }, min(Visualizer.getMaxCaptureRate(), 20_000), false, true)
+                    setEnabled(true)
+                }
+            }.onFailure { if (!warned) { warned = true; Log.w(TAG, "no visualizer: ${it.message}") } }.getOrNull()
+        }
+
+        fun stop() {
+            viz?.let { runCatching { it.setEnabled(false); it.release() } }
+            viz = null
+            if (last > 0f) { last = 0f; main.post { js("AstraDrive.music(0)") } }
+        }
+
+        private fun onFft(fft: ByteArray, rateHz: Int) {
+            // bin k is at k * rate / captureSize; real/imag pairs from index 2
+            val n = fft.size / 2
+            val binHz = rateHz.toFloat() / fft.size
+            var e = 0f
+            var count = 0
+            for (k in 1 until n) {
+                val f = k * binHz
+                if (f < 40f) continue
+                if (f > 160f) break
+                val re = fft[2 * k].toFloat()
+                val im = fft[2 * k + 1].toFloat()
+                e += re * re + im * im
+                count++
+            }
+            if (count == 0) return
+            val level = kotlin.math.sqrt(e / count)
+            peak = max(level, peak * 0.995f).coerceAtLeast(4f)
+            val v = ((level / peak - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            if (abs(v - last) < 0.05f) return
+            last = v
+            main.post { js("AstraDrive.music(${(v * 100).roundToInt() / 100.0})") }
+        }
+    }
+}
+
+/** The map tile with Astra Drive in it; the WebView survives the tile (see [AstraDrive]). */
+@Composable
+internal fun AstraDrivePanel(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val container = remember {
+        object : FrameLayout(context) {
+            override fun onVisibilityAggregated(isVisible: Boolean) {
+                super.onVisibilityAggregated(isVisible)
+                AstraDrive.visibility(this, isVisible)
+            }
+        }.apply { setBackgroundColor(Color.BLACK) }
+    }
+    DisposableEffect(container) {
+        AstraDrive.attach(container)
+        onDispose { AstraDrive.detach(container) }
+    }
+    AndroidView(factory = { container }, modifier = modifier)
+}

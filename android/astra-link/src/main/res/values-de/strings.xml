@@ -285,4 +285,7 @@
     <string name="pair_type">Stattdessen Code eingeben</string>
     <string name="pair_type_title">Code des Autos eingeben</string>
     <string name="pair_type_hint">Der Code unter dem QR auf dem Autobildschirm</string>
+    <string name="hotspot_channel">Hotspot für das Auto</string>
+    <string name="hotspot_title">Hotspot für das Auto einschalten</string>
+    <string name="hotspot_text">Das Auto ist per Bluetooth verbunden, erreicht dieses Telefon aber nicht. Tippen, um den Hotspot einzuschalten; dann kommt die Verbindung über WLAN zustande.</string>
 </resources>

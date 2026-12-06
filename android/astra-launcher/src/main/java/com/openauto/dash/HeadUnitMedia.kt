@@ -357,8 +357,8 @@ object HeadUnitMedia {
     }
 
     /**
-     * Steps the phone's player by [deltaMs]: it steps from its own position, so five
-     * seconds stay five seconds however old the position the unit counted on was.
+     * Steps the phone's player by [deltaMs]: it steps from its own position, so ten
+     * seconds stay ten seconds however old the position the unit counted on was.
      */
     fun seekBy(context: Context, pkg: String, deltaMs: Long): Boolean {
         if (pkg != PHONE) return false

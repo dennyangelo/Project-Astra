@@ -55,6 +55,7 @@ class PhoneNotificationListener : NotificationListenerService() {
         LinkServer.send(syncMessage())
         // Granted while the car was already linked: it stops asking for the access.
         LinkServer.send(LinkServer.abilities(this))
+        TrafficRelay.publishStatus(this, force = true)
         // The phone's music too: it is read through this access, and was refused when the link came up without it.
         if (LinkServer.state.value is LinkState.Connected) PhoneMedia.linked(this)
     }
@@ -66,6 +67,7 @@ class PhoneNotificationListener : NotificationListenerService() {
         // access stays granted, and doesn't always come back by itself: asked back at once (issue #123).
         rebind(this)
         LinkServer.send(LinkServer.abilities(this))
+        TrafficRelay.publishStatus(this, force = true)
     }
 
     override fun onDestroy() {
@@ -77,11 +79,40 @@ class PhoneNotificationListener : NotificationListenerService() {
     private var lastWazeDest: String = ""
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName == "com.waze" && CarSyncPrefs.wazeSync(this)) {
+        // Flitsmeister's and Waze's reports (a camera, the police): to the car as a report of their own.
+        if (com.openauto.dash.link.TrafficText.isSource(sbn.packageName)) {
+            val ex = sbn.notification?.extras
+            val t = ex?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val x = (ex?.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex?.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+            val sub = ex?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+            val lines = ex?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString(" ").orEmpty()
+            val actions = sbn.notification?.let(::allActions).orEmpty()
+            val confirmAction = actions.firstOrNull { isConfirmLabel(it.title?.toString()) }
+            val goneAction = actions.firstOrNull { isGoneLabel(it.title?.toString()) }
+            val reportKey = "${sbn.packageName}:${sbn.key}"
+            if (confirmAction != null || goneAction != null) {
+                synchronized(trafficActions) {
+                    if (trafficActions.size > 40) trafficActions.clear()
+                    trafficActions[reportKey] = TrafficActionPair(confirmAction, goneAction)
+                }
+            }
+            TrafficRelay.read(
+                this,
+                sbn.packageName,
+                listOf(t, x, sub, lines).filter { it.isNotBlank() }.joinToString(" "),
+                strict = false,
+                reportKey = if (confirmAction != null || goneAction != null) reportKey else "",
+                canConfirm = confirmAction != null || goneAction != null
+            )
+            TrafficRelay.publishStatus(this)
+        }
+        if (sbn.packageName == "com.waze" && CarSyncPrefs.wazeSync(this) && !sbn.isOngoing) {
             val extras = sbn.notification?.extras
             val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
             val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-            val dest = listOf(title, text).firstOrNull { it.isNotBlank() && !it.startsWith("Waze", true) }
+            val dest = listOf(title, text).firstOrNull {
+                it.isNotBlank() && !it.startsWith("Waze", true) && com.openauto.dash.link.TrafficText.distanceM(it) == null
+            }
             if (!dest.isNullOrBlank() && dest != lastWazeDest) {
                 lastWazeDest = dest
                 LinkServer.send(Destination(label = dest, query = dest))
@@ -99,6 +130,10 @@ class PhoneNotificationListener : NotificationListenerService() {
         if (sbn.packageName == "com.waze" && CarSyncPrefs.wazeSync(this)) {
             lastWazeDest = ""
             LinkServer.send(WazeStop)
+        }
+        if (com.openauto.dash.link.TrafficText.isSource(sbn.packageName)) {
+            synchronized(trafficActions) { trafficActions.remove("${sbn.packageName}:${sbn.key}") }
+            TrafficRelay.publishStatus(this)
         }
         PhoneCalls.onNotificationRemoved(sbn.key)
         // Only for one the car was told of: most removals are of ongoing, summary or media notifications it never saw.
@@ -242,6 +277,34 @@ class PhoneNotificationListener : NotificationListenerService() {
         fun rebind(context: Context) {
             if (instance != null || !granted(context)) return
             runCatching { NotificationListenerService.requestRebind(ComponentName(context, PhoneNotificationListener::class.java)) }
+        }
+
+        private class TrafficActionPair(val confirm: Notification.Action?, val gone: Notification.Action?)
+        private val trafficActions = HashMap<String, TrafficActionPair>()
+
+        private fun isConfirmLabel(raw: String?): Boolean {
+            val s = raw?.lowercase()?.trim() ?: return false
+            return "nog" in s || "ja" == s || "yes" == s || "still" in s || "staat" in s || "confirm" in s || "aanwezig" in s || "bevestig" in s
+        }
+
+        private fun isGoneLabel(raw: String?): Boolean {
+            val s = raw?.lowercase()?.trim() ?: return false
+            return "weg" in s || "nee" == s || "no" == s || "gone" in s || "verdwenen" in s || "niet meer" in s || "verwijder" in s
+        }
+
+        fun triggerTrafficAction(reportKey: String, stillThere: Boolean): Boolean {
+            val pair = synchronized(trafficActions) { trafficActions[reportKey] } ?: return false
+            val action = (if (stillThere) pair.confirm else pair.gone) ?: return false
+            return runCatching {
+                action.actionIntent.send()
+                true
+            }.getOrDefault(false)
+        }
+
+        /** Whether any active notification currently belongs to [packagePrefix] (e.g. Flitsmeister or Waze background service). */
+        fun hasActivePackage(packagePrefix: String): Boolean {
+            val active = runCatching { instance?.activeNotifications }.getOrNull() ?: return false
+            return active.any { it.packageName.startsWith(packagePrefix, ignoreCase = true) }
         }
 
         /**

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unit_bar_fx_title">Systeembalk &amp; visualizer</string>
+    <string name="unit_bar_fx_detail">De onderbalk van de unit wordt een muziekvisualizer tot aan je volume. Je ziet het meteen op de echte balk.</string>
+    <string name="unit_bar_style_stock">Standaard</string>
+    <string name="unit_bar_style_led">LED Pulse</string>
+    <string name="unit_bar_style_wave">Neon Wave</string>
+    <string name="unit_bar_style_mirror">Mirror</string>
+    <string name="unit_bar_style_plasma">Plasma Tube</string>
+    <string name="unit_bar_style_dots">Dot Matrix</string>
+    <string name="unit_bar_top_vis">Visualizer bovenaan</string>
+    <string name="unit_bar_top_vis_detail">Subtiele strip in de statusbalk en snelle instellingen, zelfde stijl</string>
+    <string name="unit_bar_demo">Demo-muziek</string>
+    <string name="unit_bar_demo_detail">Beweegt zonder muziek, om de stijlen te vergelijken</string>
+    <string name="unit_bar_motion">Vloeiende paneelbeweging</string>
+    <string name="unit_bar_motion_detail">Snelle instellingen rekken mee met een lichtstreep die je swipe volgt</string>
+    <string name="unit_bar_immersive">Immersieve balk (test)</string>
+    <string name="unit_bar_immersive_detail">Apps worden volledig scherm; de balk zweeft erover en schuift weg. Tik of swipe omhoog op de rode pill om hem terug te halen</string>
+    <string name="unit_bar_hide_after">Verbergen na %1$d s</string>
+</resources>

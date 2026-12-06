@@ -3,18 +3,22 @@ package com.openauto.dash.companion
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import com.openauto.dash.link.MediaQueue
 import com.openauto.dash.link.NowPlaying
 import com.openauto.dash.link.OpenMedia
 import com.openauto.dash.link.PhoneMediaKey
 import com.openauto.dash.link.QueueEntry
+import com.openauto.dash.link.UnitStatus
+import com.openauto.dash.link.YouTubeLinks
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -70,10 +74,12 @@ object PhoneMedia {
         }
         appContext = app
         manager = m
+        restorePhoneVolumeIfOrphaned(app)
         follow(active)
     }
 
     fun stop() = main.post {
+        appContext?.let(::restorePhoneVolume)
         runCatching { manager?.removeOnActiveSessionsChangedListener(sessions) }
         controller?.unregisterCallback(callback)
         controller = null
@@ -81,6 +87,55 @@ object PhoneMedia {
         appContext = null
         last = null
         seekToMs = null
+        resetCastState()
+    }
+
+    /** Called by LinkServer when the head-unit link drops so phone volume is restored. */
+    fun onLinkDown(context: Context) = main.post {
+        restorePhoneVolume(context.applicationContext)
+        resetCastState()
+    }
+
+    /** Mirrors head-unit play/pause/timeline changes back to the muted phone YouTube/YTMusic session. */
+    fun onUnitStatus(status: UnitStatus) = main.post {
+        val ctx = appContext ?: return@post
+        if (!castActive || status.mediaApp.isBlank() || status.mediaApp != castAppTag) return@post
+        val c = controller ?: return@post
+        if (c.packageName != castPkg) return@post
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPhoneSentAtMs < 2_500L) return@post
+        val sameTrack = status.title.isNotBlank() && castTitle.isNotBlank() &&
+            status.title.trim().equals(castTitle.trim(), ignoreCase = true)
+        if (!sameTrack) return@post
+
+        val controls = c.transportControls
+        val phonePlaying = c.playbackState?.state == PlaybackState.STATE_PLAYING
+        val phonePaused = c.playbackState?.state == PlaybackState.STATE_PAUSED
+        if (!status.playing && phonePlaying) {
+            suppressPhoneToUnitUntil = now + 2_200L
+            lastPhoneState = PlaybackState.STATE_PAUSED
+            lastControlSent = "pause"
+            lastPhoneSentPosMs = status.positionMs
+            lastPhoneSentAtMs = now
+            runCatching { controls.pause() }
+        } else if (status.playing && phonePaused) {
+            suppressPhoneToUnitUntil = now + 2_200L
+            lastPhoneState = PlaybackState.STATE_PLAYING
+            lastControlSent = "play"
+            lastPhoneSentPosMs = status.positionMs
+            lastPhoneSentAtMs = now
+            mutePhoneForCast(ctx)
+            runCatching { controls.play() }
+        }
+        if (status.durationMs > 0L) {
+            val phonePos = extrapolatedPosMs(c.playbackState)
+            if (kotlin.math.abs(status.positionMs - phonePos) > 4_500L) {
+                suppressPhoneToUnitUntil = now + 2_200L
+                lastPhoneSentPosMs = status.positionMs
+                lastPhoneSentAtMs = now
+                runCatching { controls.seekTo(status.positionMs) }
+            }
+        }
     }
 
     /** The link just came up: the car has no cover yet, so everything goes again. */
@@ -94,7 +149,7 @@ object PhoneMedia {
 
     /**
      * The car's media tile pressed a button: it goes to the player the car shows.
-     * [positionMs] is the target of a seek bar drag; the 5 second steps work
+     * [positionMs] is the target of a seek bar drag; the 10 second steps work
      * from wherever the player is now, so a slightly stale title never matters.
      */
     fun key(key: PhoneMediaKey.Key, positionMs: Long = 0) = main.post {
@@ -156,7 +211,8 @@ object PhoneMedia {
         val isPlaying = c?.playbackState?.state == PlaybackState.STATE_PLAYING
         val art = meta?.let { it.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: it.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: it.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) }
         val artKey = art?.let { artKeyOf(it) } ?: 0
-        val reported = c?.playbackState?.position?.coerceAtLeast(0L) ?: 0L
+        val now = SystemClock.elapsedRealtime()
+        val reported = extrapolatedPosMs(c?.playbackState)
         // Just after a seek the player still reports the old spot: the car is
         // told where it was put until the player catches up with it. A seek on
         // the track before this one is forgotten with it.
@@ -182,34 +238,49 @@ object PhoneMedia {
         val before = last
         val sameElsewhere = before != null && message.copy(positionMs = 0) == before.copy(positionMs = 0)
         val seeked = before != null && kotlin.math.abs(message.positionMs - before.positionMs) > PROGRESS_RESEND_MS
-        if (sameElsewhere && !seeked) return@Runnable
-        last = message
-        val withArt = if (art != null && artKey != sentArt) message.copy(artJpeg = jpeg(art)) else message
-        LinkServer.send(withArt)
-        if (withArt.artJpeg != null) sentArt = artKey
+        if (!sameElsewhere || seeked) {
+            last = message
+            val withArt = if (art != null && artKey != sentArt) message.copy(artJpeg = jpeg(art)) else message
+            LinkServer.send(withArt)
+            if (withArt.artJpeg != null) sentArt = artKey
+        }
 
-        // 1:1 YouTube / YT Music app cast sync when a new video/track starts or buffers on phone
+        // 1:1 YouTube / YT Music live lockstep cast sync (keeps phone running muted for true sync)
         val ctx = appContext
+        val linked = LinkServer.state.value is LinkState.Connected
         val pkg = c?.packageName
-        val pbState = c?.playbackState?.state
+        if (castActive && (!linked || pkg != castPkg)) {
+            if (ctx != null) restorePhoneVolume(ctx)
+            resetCastState()
+        }
+        val isYtMusic = pkg == "com.google.android.apps.youtube.music"
+        val isYoutube = pkg == "com.google.android.youtube"
+        val isRemoteCast = c?.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+        val pbState = c?.playbackState?.state ?: PlaybackState.STATE_NONE
         val activeForSync = isPlaying || pbState == PlaybackState.STATE_BUFFERING || pbState == PlaybackState.STATE_CONNECTING
-        if (ctx != null && activeForSync && !title.isNullOrBlank()) {
+        if (ctx != null && linked && (isYoutube || isYtMusic) && !isRemoteCast && !title.isNullOrBlank()) {
             val rawUri = meta?.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)?.trim().orEmpty()
             val mediaId = meta?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.trim().orEmpty()
             val openKey = "$pkg|$title|$mediaId|$rawUri"
-            if (openKey != lastOpenKey) {
-                lastOpenKey = openKey
-                val isYtMusic = pkg == "com.google.android.apps.youtube.music"
-                val isYoutube = pkg == "com.google.android.youtube"
-                val wantCast = (isYoutube && CarSyncPrefs.youtubeCast(ctx)) || (isYtMusic && CarSyncPrefs.ytMusicSync(ctx))
-                if (wantCast) {
-                    val appTag = if (isYtMusic) "ytmusic" else "youtube"
-                    val pos = c.playbackState?.position ?: 0L
-                    // Mute/pause phone immediately so audio plays only on the head unit
-                    autoPausedAt = android.os.SystemClock.elapsedRealtime()
+            val wantCast = (isYoutube && CarSyncPrefs.youtubeCast(ctx)) || (isYtMusic && CarSyncPrefs.ytMusicSync(ctx))
+            val appTag = if (isYtMusic) "ytmusic" else "youtube"
+            if (wantCast) {
+                if (openKey != lastOpenKey && activeForSync) {
+                    lastOpenKey = openKey
                     castActive = true
-                    runCatching { c.transportControls.pause() }
+                    castPkg = pkg.orEmpty()
+                    castAppTag = appTag
+                    castTitle = title
+                    castOpenedAt = now
+                    lastControlSent = "play"
+                    lastPhoneState = PlaybackState.STATE_PLAYING
+                    lastPhoneSentPosMs = positionMs
+                    lastPhoneSentAtMs = now
+                    // Keep phone YouTube running with media volume at 0 so timeline & play/pause stay 1:1 with unit.
+                    mutePhoneForCast(ctx)
+                    val parsedUri = YouTubeLinks.parse(rawUri)
                     val knownUrl = when {
+                        parsedUri != null -> parsedUri.url
                         rawUri.startsWith("http", ignoreCase = true) -> rawUri
                         isYoutube && mediaId.matches(Regex("[A-Za-z0-9_-]{11}")) ->
                             "https://www.youtube.com/watch?v=$mediaId"
@@ -217,29 +288,52 @@ object PhoneMedia {
                             "https://music.youtube.com/watch?v=$mediaId"
                         else -> ""
                     }
+                    val startMs = parsedUri?.startMs?.takeIf { positionMs < 2_000L && it > 0L } ?: positionMs
                     if (knownUrl.isNotEmpty()) {
-                        LinkServer.send(OpenMedia(app = appTag, title = title, artist = artist, url = knownUrl, positionMs = pos))
+                        LinkServer.send(OpenMedia(app = appTag, title = title, artist = artist, url = knownUrl, positionMs = startMs))
                     } else {
                         val q = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
                         resolver.execute {
                             val resolved = resolveYouTubeUrl(q, isYtMusic)
-                            LinkServer.send(OpenMedia(app = appTag, title = title, artist = artist, url = resolved, positionMs = pos))
+                            LinkServer.send(OpenMedia(app = appTag, title = title, artist = artist, url = resolved, positionMs = startMs))
+                        }
+                    }
+                } else if (castActive && openKey == lastOpenKey) {
+                    if (now < suppressPhoneToUnitUntil) {
+                        lastPhoneState = pbState
+                        lastPhoneSentPosMs = positionMs
+                        lastPhoneSentAtMs = now
+                    } else {
+                        val dtPos = (now - lastPhoneSentAtMs).coerceAtLeast(0L)
+                        val expectedPos = if (lastPhoneState == PlaybackState.STATE_PLAYING) lastPhoneSentPosMs + dtPos else lastPhoneSentPosMs
+                        if (now - castOpenedAt > 2_500L &&
+                            (pbState == PlaybackState.STATE_PLAYING || pbState == PlaybackState.STATE_PAUSED) &&
+                            kotlin.math.abs(positionMs - lastPhoneSentPosMs) > 2_500L &&
+                            kotlin.math.abs(positionMs - expectedPos) > 2_500L
+                        ) {
+                            lastPhoneSentPosMs = positionMs
+                            lastPhoneSentAtMs = now
+                            LinkServer.send(OpenMedia(app = "control_seek", title = title, url = appTag, positionMs = positionMs))
+                        }
+                        if (pbState == PlaybackState.STATE_PAUSED && lastPhoneState != PlaybackState.STATE_PAUSED) {
+                            lastPhoneState = PlaybackState.STATE_PAUSED
+                            lastControlSent = "pause"
+                            lastPhoneSentPosMs = positionMs
+                            lastPhoneSentAtMs = now
+                            LinkServer.send(OpenMedia(app = "control_pause", title = title, url = appTag, positionMs = positionMs))
+                        } else if (pbState == PlaybackState.STATE_PLAYING && lastPhoneState == PlaybackState.STATE_PAUSED) {
+                            lastPhoneState = PlaybackState.STATE_PLAYING
+                            lastControlSent = "play"
+                            lastPhoneSentPosMs = positionMs
+                            lastPhoneSentAtMs = now
+                            mutePhoneForCast(ctx)
+                            LinkServer.send(OpenMedia(app = "control_play", title = title, url = appTag, positionMs = positionMs))
                         }
                     }
                 }
-            } else if (castActive && android.os.SystemClock.elapsedRealtime() - autoPausedAt > 2000L) {
-                val nowPlaying = pbState == PlaybackState.STATE_PLAYING
-                val nowPaused = pbState == PlaybackState.STATE_PAUSED
-                if (nowPlaying && lastControlSent != "play") {
-                    lastControlSent = "play"
-                    LinkServer.send(OpenMedia(app = "control_play", title = "control"))
-                } else if (nowPaused && lastControlSent != "pause") {
-                    lastControlSent = "pause"
-                    LinkServer.send(OpenMedia(app = "control_pause", title = "control"))
-                }
             }
-            if (pkg == "com.google.android.youtube" || pkg == "com.google.android.apps.youtube.music") {
-                val q = c?.queue.orEmpty().take(25).map {
+            if (activeForSync) {
+                val q = c.queue.orEmpty().take(25).map {
                     QueueEntry(
                         id = it.queueId,
                         title = it.description.title?.toString().orEmpty(),
@@ -249,17 +343,87 @@ object PhoneMedia {
                 val qHash = q.hashCode()
                 if (qHash != lastQueueHash) {
                     lastQueueHash = qHash
-                    LinkServer.send(MediaQueue(app = if (pkg == "com.google.android.apps.youtube.music") "ytmusic" else "youtube", items = q))
+                    LinkServer.send(MediaQueue(app = appTag, items = q))
                 }
+            }
+        } else if (castActive && ctx != null) {
+            restorePhoneVolume(ctx)
+            resetCastState()
+        }
+    }
+
+    private fun resetCastState() {
+        castActive = false
+        castPkg = ""
+        castAppTag = ""
+        castTitle = ""
+        lastOpenKey = ""
+        lastControlSent = ""
+        lastPhoneState = 0
+        lastPhoneSentPosMs = 0L
+        lastPhoneSentAtMs = 0L
+        castOpenedAt = 0L
+        suppressPhoneToUnitUntil = 0L
+    }
+
+    private fun mutePhoneForCast(context: Context) {
+        val am = context.getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val prefs = context.getSharedPreferences(PREFS_SYNC, Context.MODE_PRIVATE)
+            if (cur > 0) {
+                if (!prefs.contains(KEY_SAVED_CAST_VOL)) {
+                    prefs.edit().putInt(KEY_SAVED_CAST_VOL, cur).apply()
+                }
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
             }
         }
     }
 
+    private fun restorePhoneVolume(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_SYNC, Context.MODE_PRIVATE)
+        val saved = prefs.getInt(KEY_SAVED_CAST_VOL, -1)
+        if (saved <= 0) return
+        prefs.edit().remove(KEY_SAVED_CAST_VOL).apply()
+        val am = context.getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, saved.coerceIn(0, max), 0)
+        }
+    }
+
+    private fun restorePhoneVolumeIfOrphaned(context: Context) {
+        if (LinkServer.state.value !is LinkState.Connected) {
+            restorePhoneVolume(context)
+        }
+    }
+
+    private fun extrapolatedPosMs(state: PlaybackState?): Long {
+        state ?: return 0L
+        val base = state.position.coerceAtLeast(0L)
+        return if (state.state == PlaybackState.STATE_PLAYING) {
+            val elapsed = SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
+            (base + (elapsed * state.playbackSpeed).toLong()).coerceAtLeast(0L)
+        } else {
+            base
+        }
+    }
+
+    private const val PREFS_SYNC = "car_connect_sync"
+    private const val KEY_SAVED_CAST_VOL = "cast_saved_music_vol"
+
     private var lastOpenKey: String = ""
     private var lastQueueHash: Int = 0
-    private var autoPausedAt: Long = 0L
     private var castActive: Boolean = false
+    private var castPkg: String = ""
+    private var castAppTag: String = ""
+    private var castTitle: String = ""
+    private var castOpenedAt: Long = 0L
+    private var suppressPhoneToUnitUntil: Long = 0L
     private var lastControlSent: String = ""
+    private var lastPhoneState: Int = 0
+    private var lastPhoneSentPosMs: Long = 0L
+    private var lastPhoneSentAtMs: Long = 0L
     /** Where a seek from the car just put the player, and the track it was on, until its own state says the same. */
     private var seekToMs: Pair<String, Long>? = null
     private val resolver = Executors.newSingleThreadExecutor()

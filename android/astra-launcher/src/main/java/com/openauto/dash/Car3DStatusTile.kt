@@ -36,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.openauto.dash.vehicle.K
+import com.openauto.dash.vehicle.Vehicle
 
 /**
  * The 3D car widget: the driver's own car in 3D with the car's problems on
@@ -85,8 +87,14 @@ internal fun Car3DStatusCard(
         ?: problems.maxByOrNull { it.serious }?.number ?: 0
     var sheet by remember { mutableStateOf(false) }
 
-    Card(modifier = modifier) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+    Card(
+        modifier = modifier
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .background(AstraBrandConfig.Background)
+        ) {
             // The chips down the side and the pill need some room; a small tile is the car alone.
             val roomy = maxWidth >= 220.dp && maxHeight >= 160.dp
             when {
@@ -104,12 +112,10 @@ internal fun Car3DStatusCard(
                         live = rememberCarLive()
                     )
                 }
-                problems.isNotEmpty() -> CarProblemsMap(
-                    problems,
-                    Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (roomy) 56.dp else 12.dp),
-                    compact = !roomy
+                else -> Astra3DHomeScene(
+                    modifier = Modifier.fillMaxSize(),
+                    active = LocalPageOnScreen.current
                 )
-                else -> NoCarModel(Modifier.fillMaxSize().padding(16.dp))
             }
             if (roomy) {
                 VerdictPill(
@@ -129,8 +135,7 @@ private fun VerdictPill(verdict: CarVerdict, count: Int, modifier: Modifier, onO
     Row(
         modifier
             .clip(DashShape.Small)
-            .background(DashColors.Card.copy(alpha = 0.85f))
-            .border(1.dp, colour.copy(alpha = 0.6f), DashShape.Small)
+            .background(AstraBrandConfig.Card.copy(alpha = 0.92f))
             .clickable(onClick = onOpen)
             .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -151,6 +156,47 @@ private fun VerdictPill(verdict: CarVerdict, count: Int, modifier: Modifier, onO
         )
         Icon(Icons.Filled.ChevronRight, contentDescription = stringResource(R.string.car3d_details), tint = DashColors.Accent, modifier = Modifier.size(20.dp))
     }
+}
+
+/** Built-in 3D Opel Astra J showcase scene backed by the shared [Astra3DStage] WebView. */
+@Composable
+private fun Astra3DHomeScene(
+    modifier: Modifier = Modifier,
+    active: Boolean = true
+) {
+    val context = LocalContext.current
+    val doors by Vehicle.bus.value(K.DOORS).collectAsState(initial = null)
+    val dbStyle by Modal3DStyleDb.styleFlow(context).collectAsState()
+    val styleJson = remember(dbStyle) { dbStyle.toJsonString() }
+
+    val args = remember(
+        doors?.frontLeft,
+        doors?.frontRight,
+        doors?.rearLeft,
+        doors?.rearRight,
+        doors?.bonnet,
+        doors?.tailgate,
+    ) {
+        listOf(
+            if (doors?.frontLeft == true) 1 else 0,
+            if (doors?.frontRight == true) 1 else 0,
+            if (doors?.rearLeft == true) 1 else 0,
+            if (doors?.rearRight == true) 1 else 0,
+            if (doors?.bonnet == true) 1 else 0,
+            if (doors?.tailgate == true) 1 else 0,
+        )
+    }
+
+    Astra3DStage.StageSlot(
+        priority = Astra3DStage.Priority.HOME,
+        mode = Astra3DStage.Mode.SHOWCASE,
+        args = args,
+        styleJson = styleJson,
+        active = active,
+        playEnterOnAttach = false,
+        onDismiss = null,
+        modifier = modifier,
+    )
 }
 
 /** No 3D car and no problem with a place on the car: say where the 3D car comes from. */

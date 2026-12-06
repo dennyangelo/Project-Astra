@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_card_title">Auto-accu</string>
+    <string name="battery_voltage_unknown">-- V</string>
+    <string name="battery_mode_charging">Motor draait · laadt bij</string>
+    <string name="battery_mode_idle">Idle / ACC actief</string>
+    <string name="battery_mode_heavy">ACC + verlichting/airco</string>
+    <string name="battery_mode_parked">Geparkeerd · slaapstand</string>
+    <string name="battery_mode_cached">Laatst gemeten · %1$s</string>
+    <string name="battery_runtime_charging">Dynamo actief — accu wordt bijgeladen</string>
+    <string name="battery_runtime_unknown">Verbind met auto voor schatting</string>
+    <string name="battery_runtime_safe">Nog ~%1$s veilig om te starten</string>
+    <string name="battery_runtime_low_start">Lage startreserve (~%1$s tot 11,8 V) — start motor</string>
+    <string name="battery_runtime_critical">Kritiek voltage — start motor direct</string>
+    <string name="battery_dur_days">%1$d dgn</string>
+    <string name="battery_dur_hours_mins">%1$du %2$dm</string>
+    <string name="battery_dur_mins">%1$dm</string>
+</resources>

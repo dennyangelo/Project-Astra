@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -40,10 +44,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -119,8 +125,10 @@ import java.util.Locale
 // router can be pointed at the driver's own servers ([MapServers]).
 private const val USER_AGENT = OVERPASS_AGENT
 
-private val Accent = Color(0xFF8AB4F8)
-private val OverlayBg = Color(0xE6141518)
+// Astra red (was Google blue): search field, chips, buttons over the red map.
+private val Accent = Color(0xFFFF1A12)
+// near OLED black panels over the red map, with Astra's LED glow (ledGlow)
+private val OverlayBg = Color(0xF0000000)
 
 /**
  * A free, open-source **GPS navigator** built on MapLibre GL:
@@ -165,6 +173,8 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
     val mapView = remember {
         MapLibre.getInstance(context)
         val options = MapLibreMapOptions.createFromAttributes(context, null).textureMode(true)
+            // black while the style loads, not MapLibre's beige (the red map is black underneath)
+            .foregroundLoadColor(android.graphics.Color.BLACK)
         MapView(context, options).also { if (wallpaper) it.setMaximumFps(WALLPAPER_FPS) }
     }
 
@@ -183,9 +193,17 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
     val parked = !rememberMoving(enabled = true, demo = false).value
     val still = wallpaper && parked
     val stillNow by rememberUpdatedState(parked)
-    LaunchedEffect(pageActive, still) {
-        mapView.setMaximumFps(if (!pageActive || still) HIDDEN_FPS else if (wallpaper) WALLPAPER_FPS else Int.MAX_VALUE)
-        if (pageActive) mapRef?.triggerRepaint()
+    var lifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    LaunchedEffect(pageActive, still, lifecycleStarted) {
+        val fps = when {
+            !lifecycleStarted || !pageActive || still -> HIDDEN_FPS
+            wallpaper -> WALLPAPER_FPS
+            else -> 30
+        }
+        mapView.setMaximumFps(fps)
+        if (pageActive && lifecycleStarted) mapRef?.triggerRepaint()
     }
 
     var navRoute by remember { mutableStateOf<NavigationMapRoute?>(null) }
@@ -257,7 +275,7 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
                 return@launch
             }
             val ll = LatLng(place.lat, place.lng)
-            mapRef?.addMarker(MarkerOptions().position(ll))
+            mapRef?.addMarker(AstraMapLook.destination(context, ll))
             mapRef?.animateCamera(CameraUpdateFactory.newLatLngZoom(ll, 14.0))
             loading = false
             routeTo(Point.fromLngLat(place.lng, place.lat))
@@ -269,7 +287,7 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
     fun routeToPlace(place: Place) {
         clearRoute()
         val ll = LatLng(place.lat, place.lng)
-        mapRef?.addMarker(MarkerOptions().position(ll))
+        mapRef?.addMarker(AstraMapLook.destination(context, ll))
         routeTo(Point.fromLngLat(place.lng, place.lat))
         destinationName = place.name
     }
@@ -309,10 +327,16 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
         var resumed = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> if (!started) { started = true; mapView.onStart() }
+                Lifecycle.Event.ON_START -> {
+                    lifecycleStarted = true
+                    if (!started) { started = true; mapView.onStart() }
+                }
                 Lifecycle.Event.ON_RESUME -> if (!resumed) { resumed = true; mapView.onResume() }
                 Lifecycle.Event.ON_PAUSE -> if (resumed) { resumed = false; mapView.onPause() }
-                Lifecycle.Event.ON_STOP -> if (started) { started = false; mapView.onStop() }
+                Lifecycle.Event.ON_STOP -> {
+                    lifecycleStarted = false
+                    if (started) { started = false; mapView.onStop() }
+                }
                 else -> {}
             }
         }
@@ -346,8 +370,18 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
             // No MapLibre wordmark on the dashboard. The attribution (i)
             // stays: OpenStreetMap's licence and the tile providers ask for it.
             map.uiSettings.isLogoEnabled = false
+            // In Astra red, not MapLibre's blue; the compass below the search
+            // field and its place chips instead of half under the field's edge.
+            map.uiSettings.setAttributionTintColor(0xFFFF1A12.toInt())
+            val dp = context.resources.displayMetrics.density
+            map.uiSettings.setCompassMargins(0, (176 * dp).toInt(), (14 * dp).toInt(), 0)
             // Under the dashboard nothing reaches the map by touch anyway.
             if (wallpaper) map.uiSettings.setAllGesturesEnabled(false)
+            // Where the map last looked, for the next start before a GPS fix (LastMapCamera).
+            map.addOnCameraIdleListener {
+                val t = map.cameraPosition.target
+                if (t != null && map.cameraPosition.zoom >= 10.0) LastMapCamera.save(context, t)
+            }
             mapRef = map
         }
     }
@@ -359,14 +393,19 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
     val movingNow = rememberUpdatedState(moving)
     MapServers.load(context)
     val servers by MapServers.current.collectAsState()
-    val styleUrl = if (lightMap) servers.styleLight else servers.styleDark
+    // Astra's red map (AstraMapLook) is drawn over the dark style, day or night.
+    val styleUrl = servers.styleDark
     // Experimental (Settings, Lab): the dark map as a city at dusk.
     val dusk = Experiments.active() && !lightMap
+    // Flitsmeister's and Waze's reports and the fixed cameras round the car, on every map (TrafficMap).
+    val trafficMarkers = TrafficMap.rememberMarkers()
     LaunchedEffect(mapRef, styleUrl, dusk) {
         val map = mapRef ?: return@LaunchedEffect
         map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
-            add3dBuildings(style, lightMap)
-            if (dusk) duskCity(style)
+            add3dBuildings(style, false)
+            // Astra red always; the Lab's dusk city only stays as an option in code (duskCity).
+            AstraMapLook.apply(style)
+            TrafficMap.install(style, trafficMarkers)
             if (navRoute == null) {
                 navRoute = NavigationMapRoute(mapView, map)
                 // A destination is set by a long press, not a tap: a tap while
@@ -376,12 +415,21 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
                 map.addOnMapLongClickListener { latLng ->
                     if (movingNow.value) return@addOnMapLongClickListener true
                     clearRoute()
-                    mapRef?.addMarker(MarkerOptions().position(latLng))
+                    mapRef?.addMarker(AstraMapLook.destination(context, latLng))
                     routeTo(Point.fromLngLat(latLng.longitude, latLng.latitude))
                     true
                 }
             }
             styleReady = true
+            // Never the whole world: a map still zoomed out at load goes straight to where
+            // the car last was, before tracking (which waits for a new fix) takes over.
+            if (map.cameraPosition.zoom < 6.0) {
+                val known = LocationFeed.location.value
+                    ?: runCatching { map.locationComponent.lastKnownLocation }.getOrNull()
+                val at = known?.let { LatLng(it.latitude, it.longitude) } ?: LastMapCamera.load(context)
+                // Tilted from the start: the 3D buildings and car show before the first fix too.
+                if (at != null) map.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(at).zoom(16.5).tilt(55.0).build()))
+            }
         }
     }
     // The guided route on every map, the tile's and the wallpaper's: drawn
@@ -420,6 +468,19 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
         onDispose { if (line != null && nav != null) runCatching { line.removeProgressChangeListener(nav) } }
     }
 
+    // The fixed cameras are read round the car while a map shows, for its markers.
+    DisposableEffect(Unit) {
+        SpeedCameras.start(context)
+        onDispose { SpeedCameras.stop() }
+    }
+    val trafficSpots by TrafficReports.spots.collectAsState()
+    val osmCameras by SpeedCameras.nearby.collectAsState()
+    val liveIncidents by LiveTrafficFeed.incidents.collectAsState()
+    val liveLines by LiveTrafficFeed.lines.collectAsState()
+    LaunchedEffect(styleReady, trafficSpots, osmCameras, liveIncidents, liveLines) {
+        if (styleReady) mapRef?.style?.let { TrafficMap.update(it, trafficSpots, osmCameras, liveIncidents, liveLines) }
+    }
+
     // Location puck: enabled once the style is up, and again if the permission
     // is granted later from the runtime prompt.
     LaunchedEffect(hasLocation, styleReady) {
@@ -431,6 +492,46 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
     Box(modifier = modifier.fillMaxSize()) {
         // A layer of its own: each map frame re-records only this view, not the page over it.
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize().graphicsLayer())
+        // The driver's own Astra J in 3D on the puck's red glow (MapCar3D).
+        if (styleReady) MapCar3DOverlay(mapRef, wallpaper)
+        // Left & right glowing red edge blinker / turn bars over the map.
+        MapTurnGlowOverlay(modifier = Modifier.fillMaxSize())
+        if (!wallpaper) {
+            val testRunning by TrafficTestDrive.active.collectAsState()
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 38.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = { TrafficTestDrive.toggle(context) },
+                    color = if (testRunning) Accent else Color(0xCC070709),
+                    shape = DashShape.Pill,
+                    modifier = Modifier.border(1.dp, if (testRunning) Color.White.copy(alpha = 0.7f) else Color(0x44FF1A12), DashShape.Pill)
+                ) {
+                    Text(
+                        text = if (testRunning) "Stop rit" else "Testrit",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+                TrafficSourceStrip(
+                    clickable = true,
+                    onWakePhone = { PhoneLink.send(com.openauto.dash.link.StartTrafficApps) }
+                )
+            }
+        } else {
+            TrafficSourceStrip(
+                clickable = false,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 14.dp, end = 16.dp)
+            )
+        }
         // The search and route panels belong to the map tile, not to a wallpaper.
         if (!wallpaper) {
             // Destination search bar. Searching from the IME key, the search button
@@ -453,7 +554,7 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
             Surface(
                 color = OverlayBg,
                 shape = DashShape.Medium,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().ledGlow(DashShape.Medium)
             ) {
                 Row(modifier = Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -475,7 +576,9 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
                             focusedBorderColor = Accent,
-                            unfocusedBorderColor = Color(0xFF2A2D33),
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Black,
+                            unfocusedContainerColor = Color.Transparent,
                             cursorColor = Accent
                         ),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -508,7 +611,20 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
 
             val guiding = guidance
             if (guiding != null) {
-                GuidancePanel(guiding, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp))
+                val detour by TrafficDetour.offer.collectAsState()
+                Column(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    detour?.let { offer ->
+                        DetourOfferCard(
+                            offer = offer,
+                            onAccept = { TrafficDetour.accept(context) },
+                            onDismiss = { TrafficDetour.dismiss() }
+                        )
+                    }
+                    GuidancePanel(guiding)
+                }
                 return@Box
             }
             // Route info / error + Start (on this map; or in Google Maps / Waze).
@@ -533,7 +649,7 @@ fun MapLibrePanel(modifier: Modifier = Modifier, wallpaper: Boolean = false) {
                         if (hasDest) {
                             Button(
                                 onClick = { destination?.let { startGuidance(it) } },
-                                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF0B0C0F)),
+                                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
                                 modifier = Modifier.heightIn(min = DashSize.TouchPrimary)
                             ) {
                                 Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(22.dp))
@@ -624,6 +740,14 @@ private fun enableLocation(
                     .locationComponentOptions(
                         LocationComponentOptions.builder(context)
                             .trackingGesturesManagement(true)
+                            // A red glow on the road; the car itself stands on it in 3D (MapCar3D).
+                            .foregroundDrawable(R.drawable.map_car_glow)
+                            .bearingDrawable(R.drawable.map_car_glow)
+                            .gpsDrawable(R.drawable.map_car_glow)
+                            .backgroundTintColor(android.graphics.Color.TRANSPARENT)
+                            .backgroundStaleTintColor(android.graphics.Color.TRANSPARENT)
+                            .accuracyColor(android.graphics.Color.parseColor("#FF1A12"))
+                            .accuracyAlpha(0.12f)
                             .build()
                     )
                     .useDefaultLocationEngine(false)
@@ -732,7 +856,7 @@ private val userZooms = java.util.WeakHashMap<MapLibreMap, Double>()
  */
 private fun followVehicle(lc: LocationComponent, wallpaper: MapView? = null, zoom: Double? = null) {
     val close = zoom ?: if (wallpaper == null) 16.5 else 17.0
-    val tilt = if (wallpaper == null) 45.0 else 60.0
+    val tilt = if (wallpaper == null) 55.0 else 60.0
     runCatching {
         if (lc.cameraMode == CameraMode.TRACKING_GPS) {
             if (lc.lastKnownLocation != null) {
@@ -773,11 +897,13 @@ private fun add3dBuildings(style: Style, light: Boolean) {
             sourceLayer = "building"
             setProperties(
                 PropertyFactory.fillExtrusionColor(android.graphics.Color.parseColor(if (light) "#D5D8DE" else "#2B2F36")),
-                PropertyFactory.fillExtrusionHeight(Expression.get("render_height")),
-                PropertyFactory.fillExtrusionBase(Expression.get("render_min_height")),
-                PropertyFactory.fillExtrusionOpacity(0.85f)
+                // A third taller than they are: under a tilted camera the city reads in 3D at a glance.
+                PropertyFactory.fillExtrusionHeight(Expression.product(Expression.literal(1.3), Expression.toNumber(Expression.coalesce(Expression.get("render_height"), Expression.literal(0))))),
+                PropertyFactory.fillExtrusionBase(Expression.product(Expression.literal(1.3), Expression.toNumber(Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0))))),
+                PropertyFactory.fillExtrusionVerticalGradient(true),
+                PropertyFactory.fillExtrusionOpacity(0.95f)
             )
-            setMinZoom(14f)
+            setMinZoom(13.5f)
         }
         style.addLayer(layer)
     }
@@ -857,7 +983,7 @@ private fun PlaceChips(places: Places, onPick: (Place) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         chips.forEach { (icon, label, place) ->
-            Surface(onClick = { onPick(place) }, color = OverlayBg, shape = DashShape.Pill) {
+            Surface(onClick = { onPick(place) }, color = OverlayBg, shape = DashShape.Pill, modifier = Modifier.padding(vertical = 6.dp).ledGlow(DashShape.Pill, 0.7f)) {
                 Row(
                     modifier = Modifier.heightIn(min = DashSize.TouchPrimary).padding(horizontal = 18.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -872,20 +998,28 @@ private fun PlaceChips(places: Places, onPick: (Place) -> Unit) {
 }
 
 /** Fetches a driving route from a free Valhalla server (OSRM-format response). */
-internal fun valhallaRoute(origin: Point, dest: Point, language: String): DirectionsResponse {
-    val body = mapOf(
-        "format" to "osrm",
-        "costing" to "auto",
-        "banner_instructions" to true,
-        "voice_instructions" to true,
-        "language" to language,
+internal fun valhallaRoute(
+    origin: Point,
+    dest: Point,
+    language: String,
+    excludeLocations: List<Point> = emptyList()
+): DirectionsResponse {
+    val body = LinkedHashMap<String, Any>(8).apply {
+        put("format", "osrm")
+        put("costing", "auto")
+        put("banner_instructions", true)
+        put("voice_instructions", true)
+        put("language", language)
         // The spoken and written instructions in the driver's unit; the route's own figures stay in metres.
-        "directions_options" to mapOf("units" to if (Units.current.value.imperial) "miles" else "kilometers"),
-        "locations" to listOf(
+        put("directions_options", mapOf("units" to if (Units.current.value.imperial) "miles" else "kilometers"))
+        put("locations", listOf(
             mapOf("lon" to origin.longitude(), "lat" to origin.latitude(), "type" to "break"),
             mapOf("lon" to dest.longitude(), "lat" to dest.latitude(), "type" to "break")
-        )
-    )
+        ))
+        if (excludeLocations.isNotEmpty()) {
+            put("exclude_locations", excludeLocations.map { mapOf("lon" to it.longitude(), "lat" to it.latitude()) })
+        }
+    }
     val json = Gson().toJson(body)
     val routingUrl = MapServers.current.value.routing
     val request = Request.Builder()
@@ -914,6 +1048,126 @@ internal fun valhallaRoute(origin: Point, dest: Point, language: String): Direct
     }
 }
 
+@Composable
+private fun DetourOfferCard(
+    offer: TrafficDetour.Offer,
+    onAccept: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = OverlayBg,
+        shape = DashShape.Medium,
+        modifier = Modifier.border(1.dp, Color(0xCCFFA000), DashShape.Medium)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(Modifier.widthIn(max = 260.dp)) {
+                Text(
+                    text = "${stringResource(offer.reason.kind.label)} op route",
+                    color = Color(0xFFFFB74D),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                val deltaText = when {
+                    offer.deltaMinutes < 0 -> "${offer.deltaMinutes} min"
+                    offer.deltaMinutes == 0 -> "Vergelijkbare tijd"
+                    else -> "+${offer.deltaMinutes} min"
+                }
+                Text(
+                    text = "Omleiding ($deltaText)",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Button(
+                onClick = onAccept,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+                modifier = Modifier.heightIn(min = DashSize.TouchPrimary)
+            ) {
+                Text("Omrijden")
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Filled.Close, contentDescription = "Negeren", tint = Color(0xFF9AA0A6))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrafficSourceStrip(
+    clickable: Boolean = false,
+    onWakePhone: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val linkState by PhoneLink.state.collectAsState()
+    val phoneTraffic by PhoneLink.trafficStatus.collectAsState()
+    val ndwIncidents by LiveTrafficFeed.incidents.collectAsState()
+    val ndwLines by LiveTrafficFeed.lines.collectAsState()
+    val osmCameras by SpeedCameras.nearby.collectAsState()
+    val nav by NavDirections.state.collectAsState()
+
+    val phoneUp = linkState is PhoneLinkState.Connected
+    val wazeLocal = nav.active && nav.packageName == WazeScreen.PACKAGE
+    val wazeState = when {
+        (phoneUp && phoneTraffic?.wazeActive == true) || wazeLocal -> TrafficBadgeState.ACTIVE
+        phoneUp && phoneTraffic?.wazeInstalled == true -> TrafficBadgeState.READY
+        else -> TrafficBadgeState.OFF
+    }
+    val flitsState = when {
+        phoneUp && phoneTraffic?.flitsmeisterActive == true -> TrafficBadgeState.ACTIVE
+        phoneUp && phoneTraffic?.flitsmeisterInstalled == true -> TrafficBadgeState.READY
+        else -> TrafficBadgeState.OFF
+    }
+    val ndwState = if (ndwLines.isNotEmpty() || ndwIncidents.isNotEmpty()) TrafficBadgeState.ACTIVE else TrafficBadgeState.OFF
+    val osmState = if (osmCameras.isNotEmpty()) TrafficBadgeState.ACTIVE else TrafficBadgeState.OFF
+
+    Surface(
+        color = Color(0xCC070709),
+        shape = DashShape.Pill,
+        modifier = modifier
+            .border(1.dp, Color(0x33FFFFFF), DashShape.Pill)
+            .then(if (clickable && phoneUp) Modifier.clickable(onClick = onWakePhone) else Modifier)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SourceDotPill("Waze", wazeState)
+            SourceDotPill("Flits", flitsState)
+            SourceDotPill("NDW", ndwState)
+            SourceDotPill("OSM", osmState)
+        }
+    }
+}
+
+private enum class TrafficBadgeState { ACTIVE, READY, OFF }
+
+@Composable
+private fun SourceDotPill(label: String, state: TrafficBadgeState) {
+    val dot = when (state) {
+        TrafficBadgeState.ACTIVE -> Color(0xFF34A853)
+        TrafficBadgeState.READY -> Color(0xFFFBBC04)
+        TrafficBadgeState.OFF -> Color(0xFF6E737D)
+    }
+    val textColor = if (state == TrafficBadgeState.OFF) Color(0x99FFFFFF) else Color.White
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(7.dp).background(dot, CircleShape))
+        Text(
+            text = label,
+            color = textColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (state == TrafficBadgeState.ACTIVE) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
 private fun formatEta(context: Context, distanceMeters: Double?, durationSeconds: Double?): String {
     val units = Units.current.value
     val d = units.distance((distanceMeters ?: 0.0) / 1000.0)
@@ -922,4 +1176,24 @@ private fun formatEta(context: Context, distanceMeters: Double?, durationSeconds
     val time = if (mins >= 60) context.getString(R.string.info_map_duration_hm, mins / 60, mins % 60)
     else context.getString(R.string.info_map_duration_min, mins)
     return "$dist · $time"
+}
+
+/** The last place the map looked at closely: the start view before the first GPS fix. */
+internal object LastMapCamera {
+    private const val PREFS = "map_camera"
+    private var saved: LatLng? = null
+
+    fun save(context: Context, at: LatLng) {
+        val old = saved
+        if (old != null && old.distanceTo(at) < 200.0) return
+        saved = at
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putFloat("lat", at.latitude.toFloat()).putFloat("lng", at.longitude.toFloat()).apply()
+    }
+
+    fun load(context: Context): LatLng? {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!p.contains("lat")) return null
+        return LatLng(p.getFloat("lat", 0f).toDouble(), p.getFloat("lng", 0f).toDouble())
+    }
 }

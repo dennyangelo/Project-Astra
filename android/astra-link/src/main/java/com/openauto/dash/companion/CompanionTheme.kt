@@ -27,10 +27,10 @@ internal object CompanionColors {
     val Surface = Color(0xFF060608)
     val SurfaceHigh = Color(0xFF101014)
     val Line = Color(0xFF1E1E24)
-    val Blue = Color(0xFFFF0000)
-    val Teal = Color(0xFFFF0000)
+    val Blue = Color(0xFFFF1A12)
+    val Teal = Color(0xFFFF1A12)
     val Amber = Color(0xFFF5B942)
-    val Red = Color(0xFFFF0000)
+    val Red = Color(0xFFFF1A12)
     val Text = Color(0xFFFFFFFF)
     val Muted = Color(0xFF9AA1AB)
 }

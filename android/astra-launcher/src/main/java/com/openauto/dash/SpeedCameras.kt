@@ -71,11 +71,16 @@ internal object SpeedCameras {
     private var job: Job? = null
     private var users = 0
     @Volatile private var cameras: List<SpeedCamera> = emptyList()
+        set(value) { field = value; _nearby.value = value }
+    private val _nearby = MutableStateFlow<List<SpeedCamera>>(emptyList())
+    /** The cameras read round the car now (the server's or the unit's own), for the map ([TrafficMap]). */
+    val nearby: StateFlow<List<SpeedCamera>> = _nearby
     @Volatile private var fetchedAt: Location? = null
     @Volatile private var fetching = false
     @Volatile private var failedAt = 0L
     @Volatile private var refreshedCountries = false
     private val warned = HashSet<SpeedCamera>()
+    private val shown = HashSet<SpeedCamera>()
 
     private val _ahead = MutableStateFlow<CameraAhead?>(null)
     val ahead: StateFlow<CameraAhead?> = _ahead
@@ -137,6 +142,9 @@ internal object SpeedCameras {
         }
         val next = nearestAhead(loc, cameras)
         _ahead.value = next
+        // The card on screen for every camera close ahead, said or not ([TrafficReports]).
+        if (next != null && next.distanceM <= WARN_M && shown.add(next.camera)) TrafficReports.camera(context, next)
+        if (shown.size > 200) shown.clear()
         if (next != null && next.distanceM <= WARN_M && SpokenEvents.isOn(context, SpokenEvent.SPEED_CAMERAS) && warned.add(next.camera)) {
             val app = AppLanguage.wrap(context)
             val text = next.camera.limitKmh?.let { app.getString(R.string.widgets_cam_say_limit, Units.current.value.speed(it)) }

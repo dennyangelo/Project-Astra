@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -156,22 +157,22 @@ internal data class ReverseCalibration(
     val flipPicture: Boolean = false
 )
 
-/** The car's shape for the lines, in metres: the user's C4 Picasso until the car profile carries it. */
+/** Exact Opel Astra J Sports Tourer dimensions in metres, matching the 3D rig (WIDTH 1.80, LENGTH 4.70, WHEELBASE 2.71, REAR_OVERHANG 1.03). */
 internal object CarShape {
-    const val WIDTH = 1.83f
-    const val LENGTH = 4.59f
-    const val WHEELBASE = 2.73f
-    const val REAR_OVERHANG = 0.95f
-    /** Steering wheel degrees per road wheel degree: 545° at full lock, about 33° at the wheels. */
-    const val STEERING_RATIO = 16.5f
+    const val WIDTH = 1.80f
+    const val LENGTH = 4.70f
+    const val WHEELBASE = 2.71f
+    const val REAR_OVERHANG = 1.03f
+    /** Steering wheel degrees per road wheel degree: ~544° at full lock, ±34° road wheels. */
+    const val STEERING_RATIO = 16.0f
 }
 
 internal object ReverseView {
     private const val TAG = "ReverseView"
     private const val PREFS = "reverse_view"
     private const val PREVIEW_MS = 20_000L
-    /** The C4 Picasso's tailgate, measured from its hinge to its edge: about 95 cm behind the bumper when open. */
-    const val DEFAULT_TAILGATE_M = 0.95f
+    /** Opel Astra J Sports Tourer open tailgate clearance (DIST_BOOT_LINE in rearCamTrajectorySystem.ts). */
+    const val DEFAULT_TAILGATE_M = 1.16f
     /** Saved for a second screen that keeps its page in reverse (nothing saved: the default, on). */
     private const val SECOND_SCREEN_OFF = "OFF"
 
@@ -238,6 +239,8 @@ internal object ReverseView {
     private val previewSteering = MutableStateFlow<Float?>(null)
     private val previewRadar = MutableStateFlow<Radar?>(null)
     private val _preview = MutableStateFlow(false)
+    val previewLayout = MutableStateFlow<ReverseLayout?>(null)
+    val previewRadarLook = MutableStateFlow<ReverseRadarLook?>(null)
     /** Tried from the settings: made-up steering and sensors, no camera. */
     val preview: StateFlow<Boolean> = _preview.asStateFlow()
 
@@ -284,7 +287,7 @@ internal object ReverseView {
         scope.launch {
             wanted.collect { want ->
                 if (want) {
-                    val w = window ?: AlertWindow(app, "reverse", Gravity.TOP or Gravity.START, aboveCamera = { true }).also { window = it }
+                    val w = window ?: AlertWindow(app, "reverse", Gravity.TOP or Gravity.START, aboveCamera = { !_preview.value }).also { window = it }
                     _covering.value = w.canShow() && w.show(AlertStyle.FULL) { ReverseScreen() }
                 } else {
                     adjusting.value = false
@@ -425,29 +428,35 @@ internal object ReverseView {
         return ok
     }
 
-    /** Twenty seconds of a made-up parking manoeuvre, without the camera. */
-    fun tryIt() {
+    /** Animated parking manoeuvre preview (stays open until Close when [persistent] is true). */
+    fun tryIt(
+        layoutOverride: ReverseLayout? = null,
+        radarLookOverride: ReverseRadarLook? = null,
+        includeFront: Boolean = true,
+        persistent: Boolean = true
+    ) {
         previewJob?.cancel()
+        previewLayout.value = layoutOverride
+        previewRadarLook.value = radarLookOverride
         _preview.value = true
         ParkingMotion.previewBegin()
         previewJob = scope.launch {
-            // The monotonic clock: GPS sets the wall clock mid-preview.
             val t0 = android.os.SystemClock.elapsedRealtime()
             while (isActive) {
-                val t = (android.os.SystemClock.elapsedRealtime() - t0).toFloat()
-                if (t > PREVIEW_MS) break
+                val elapsed = (android.os.SystemClock.elapsedRealtime() - t0).toFloat()
+                if (!persistent && elapsed > PREVIEW_MS) break
+                val t = elapsed % PREVIEW_MS
                 previewSteering.value = 380f * sin(t / 8_000f * 2f * PI.toFloat())
-                // Backing up 3 m in the 20 s, slowly.
+                // Backing up smoothly, resetting step each cycle when persistent.
                 ParkingMotion.previewStep(-0.015f)
-                // The ground the camera would film, five times a second like the real one.
                 if ((t / 100f).toInt() % 2 == 0) ParkingMotion.pose.value?.let { GroundMemory.previewPaint(it) }
-                // Something closing in behind, slightly right of the middle.
                 val level = (10f - t / PREVIEW_MS * 9.5f).toInt().coerceIn(1, 10)
+                val frontLevel = (9f - ((t + 6_000f) % PREVIEW_MS) / PREVIEW_MS * 8.0f).toInt().coerceIn(1, 10)
                 previewRadar.value = Radar(
-                    front = List(6) { null },
+                    front = if (includeFront) listOf(null, (frontLevel + 3).clear(), frontLevel, (frontLevel + 1).clear(), (frontLevel + 4).clear(), null) else List(6) { null },
                     rear = listOf(null, (level + 4).clear(), (level + 1).clear(), level, (level + 3).clear(), null),
-                    left = List(4) { null },
-                    right = List(4) { null }
+                    left = if (includeFront) listOf(null, (frontLevel + 4).clear(), (level + 5).clear(), null) else List(4) { null },
+                    right = if (includeFront) listOf(null, (frontLevel + 5).clear(), (level + 4).clear(), null) else List(4) { null }
                 )
                 delay(100)
             }
@@ -460,6 +469,8 @@ internal object ReverseView {
         previewJob = null
         if (_preview.value) ParkingMotion.previewEnd()
         _preview.value = false
+        previewLayout.value = null
+        previewRadarLook.value = null
         previewSteering.value = null
         previewRadar.value = null
     }
@@ -546,8 +557,12 @@ internal object StockLines {
 
 // --- Geometry ---------------------------------------------------------------------------
 
-/** How far the guide lines reach behind the bumper, in metres. */
-private const val FAR_M = 3f
+/** How far the guide lines reach behind the bumper, calibrated to Astra J RearCam (DIST_GREEN_END). */
+private const val RED_END_M = 0.62f
+private const val ORANGE_END_M = 1.98f
+private const val FAR_M = 3.75f
+/** Offset behind bumper where guide rails begin (GUIDE_START_Z = Z_REAR - 0.15). */
+private const val GUIDE_OFFSET_M = 0.15f
 /** A made-up camera distance that gives the lines their perspective. */
 private const val Z0 = 1f
 
@@ -590,20 +605,20 @@ private fun Ground.along(x0: Float, z0: Float, x1: Float, z1: Float, n: Int = 12
  * the bumper where it started). The rear axle turns about a point level with
  * it, the wheelbase over the road wheels' angle away.
  */
-private fun cornerPath(steeringDeg: Float, side: Int, reach: Float = 3.2f, n: Int = 32): List<Pair<Float, Float>> {
+private fun cornerPath(steeringDeg: Float, side: Int, reach: Float = FAR_M, n: Int = 36): List<Pair<Float, Float>> {
     val delta = Math.toRadians((steeringDeg / CarShape.STEERING_RATIO).toDouble())
     val a = side * CarShape.WIDTH / 2f
-    val b = CarShape.REAR_OVERHANG
+    val b = CarShape.REAR_OVERHANG + GUIDE_OFFSET_M
     return (0..n).map { i ->
         val s = reach * i / n
-        if (abs(delta) < 1e-3) a to s
+        if (abs(delta) < 1e-3) a to (GUIDE_OFFSET_M + s)
         else {
             val r = (CarShape.WHEELBASE / tan(delta)).toFloat()
             val phi = s / r
             val dx = a - r
             val x = r + dx * cos(phi) + b * sin(phi)
             val z = -dx * sin(phi) + b * cos(phi)
-            x to z - b
+            x to (z - b + GUIDE_OFFSET_M)
         }
     }
 }
@@ -662,14 +677,22 @@ private fun pathOf(points: List<Offset>): Path = Path().apply {
  */
 private fun DrawScope.fixedLines(g: Ground, shadow: Boolean) {
     val half = CarShape.WIDTH / 2f
-    val bands = listOf(Triple(0f, 0.5f, ReverseInk.Red), Triple(0.5f, 1.5f, ReverseInk.Amber), Triple(1.5f, FAR_M, ReverseInk.Green))
+    val bands = listOf(
+        Triple(GUIDE_OFFSET_M, RED_END_M, ReverseInk.Red),
+        Triple(RED_END_M, ORANGE_END_M, ReverseInk.Amber),
+        Triple(ORANGE_END_M, FAR_M, ReverseInk.Green)
+    )
     val w = 3.dp.toPx()
     for (side in listOf(-1f, 1f)) {
         for ((from, to, color) in bands) outlined(pathOf(g.along(side * half, from, side * half, to)), color, w, shadow, !shadow)
     }
-    for ((z, color) in listOf(0.5f to ReverseInk.Red, 1.5f to ReverseInk.Amber, FAR_M to ReverseInk.Green)) {
+    for ((z, tickLen, color) in listOf(
+        Triple(RED_END_M, 0.44f, ReverseInk.Red),
+        Triple(ORANGE_END_M, 0.40f, ReverseInk.Amber),
+        Triple(FAR_M, 0.34f, ReverseInk.Green)
+    )) {
         for (side in listOf(-1f, 1f)) {
-            outlined(pathOf(g.along(side * half, z, side * (half - 0.35f), z, 3)), color, w + 1.dp.toPx(), shadow, !shadow)
+            outlined(pathOf(g.along(side * half, z, side * (half - tickLen), z, 3)), color, w + 1.dp.toPx(), shadow, !shadow)
         }
     }
 }
@@ -683,7 +706,7 @@ private fun DrawScope.steeringLines(g: Ground, steeringDeg: Float) {
 }
 
 /** How far the view from above shows the ground behind the car, in metres. */
-private const val FAN_M = 3.5f
+private const val FAN_M = 4.0f
 
 /**
  * The car from above, nose up, in its surroundings: behind it a half circle
@@ -822,7 +845,7 @@ private fun DrawScope.distanceRings(cx: Float, tailY: Float, m: Float) {
         textSize = (0.26f * m).coerceAtLeast(11.dp.toPx())
         isFakeBoldText = true
     }
-    for ((d, ink) in listOf(0.5f to ReverseInk.Red, 1.5f to ReverseInk.Amber, FAR_M to ReverseInk.Green)) {
+    for ((d, ink) in listOf(RED_END_M to ReverseInk.Red, ORANGE_END_M to ReverseInk.Amber, FAR_M to ReverseInk.Green)) {
         val r = d * m
         val ring = Path().apply {
             // Down the left corner's quarter circle, along behind the bumper, up the right corner's.
@@ -833,7 +856,7 @@ private fun DrawScope.distanceRings(cx: Float, tailY: Float, m: Float) {
         drawPath(ring, ReverseInk.Shadow, style = Stroke(0.06f * m))
         drawPath(ring, ink, style = Stroke(0.035f * m, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.12f * m, 0.1f * m))))
         label.color = ink.toArgb()
-        val text = if (d % 1f == 0f) "${d.toInt()} m" else String.format("%.1f m", d)
+        val text = String.format("%.2f m", d)
         drawIntoCanvas { it.nativeCanvas.drawText(text, cx + half + r * 0.75f + 4.dp.toPx(), tailY + r * 0.72f, label) }
     }
 }
@@ -863,6 +886,21 @@ private class Above(val pose: Pose?, val version: Int, val ground: Boolean, val 
 /** The radar from above in the look the driver chose ([ReverseRadarLook]): the reverse view's own, or the parking radar alert's. */
 @Composable
 private fun RadarArea(modifier: Modifier, radar: Radar?, steering: Float?, top: CarView?, lookStyle: CarLookStyle, above: Above) {
+    if (Modal3DHost.use3dPdc(LocalContext.current)) {
+        val roadSteerDeg = (steering ?: 0f) / CarShape.STEERING_RATIO
+        RearCam3DModalWebView(
+            radar = radar ?: NO_RADAR,
+            steeringDeg = roadSteerDeg,
+            showStaticGuides = true,
+            showBootLine = above.tailgate > 0f,
+            transparent = false,
+            viewIdx = 1,
+            embedded = true,
+            onDismiss = null,
+            modifier = modifier
+        )
+        return
+    }
     if (above.look == ReverseRadarLook.ALERT) {
         RadarFromAbove(radar ?: NO_RADAR, modifier)
     } else Canvas(modifier) { fromAbove(radar, steering, top, lookStyle, above) }
@@ -939,7 +977,9 @@ private fun Note(text: String, ink: Color) {
 
 @Composable
 private fun ReverseScreen() {
-    val layout by ReverseView.layout.collectAsState()
+    val savedLayout by ReverseView.layout.collectAsState()
+    val previewLayout by ReverseView.previewLayout.collectAsState()
+    val layout = previewLayout ?: savedLayout
     val calibration by ReverseView.calibration.collectAsState()
     val steeringNow by ReverseView.steering.collectAsState()
     val radar by ReverseView.radar.collectAsState()
@@ -962,7 +1002,9 @@ private fun ReverseScreen() {
     val memoryVersion by ObstacleMemory.version.collectAsState()
     val groundVersion by GroundMemory.version.collectAsState()
     val ground by GroundMemory.filled.collectAsState()
-    val radarLook by ReverseView.radarLook.collectAsState()
+    val savedRadarLook by ReverseView.radarLook.collectAsState()
+    val previewRadarLook by ReverseView.previewRadarLook.collectAsState()
+    val radarLook = previewRadarLook ?: savedRadarLook
     val above = Above(pose, memoryVersion + groundVersion, ground && radarLook == ReverseRadarLook.GROUND, tailgate, radarLook)
     val top = look?.top
 
@@ -1111,7 +1153,22 @@ private fun FullScreen(
                     RadarSpot.BOTTOM_RIGHT -> Modifier.align(Alignment.BottomEnd).padding(16.dp).fillMaxWidth(0.26f).fillMaxHeight(0.45f)
                 }
                 val backed = if (spot == RadarSpot.BOTTOM) box else box.clip(DashShape.Large).background(Color.Black.copy(alpha = 0.45f)).padding(8.dp)
-                RadarFromAbove(radar, backed.alpha(0.9f))
+                if (Modal3DHost.use3dPdc(LocalContext.current)) {
+                    val roadSteerDeg = (steering ?: 0f) / CarShape.STEERING_RATIO
+                    RearCam3DModalWebView(
+                        radar = radar,
+                        steeringDeg = roadSteerDeg,
+                        showStaticGuides = true,
+                        showBootLine = tailgate > 0f,
+                        transparent = false,
+                        viewIdx = 1,
+                        embedded = true,
+                        onDismiss = null,
+                        modifier = backed.alpha(0.92f)
+                    )
+                } else {
+                    RadarFromAbove(radar, backed.alpha(0.9f))
+                }
             }
         }
         // Everything along the top, over the far end of the picture: the bottom, right behind the bumper, stays clear.

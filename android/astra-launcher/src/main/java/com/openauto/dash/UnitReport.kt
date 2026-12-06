@@ -70,6 +70,16 @@ class DashApp : Application() {
         UnitPlatform.init(this)
         // The clocks follow the unit's time zone when it changes.
         ZoneWatch.init(this)
+        // RustDesk's server (the unit's remote screen), which the firmware keeps from starting at boot:
+        // from the process start, so it runs after a reboot before the home screen is ever shown.
+        RustDeskKeeper.start(this)
+    }
+
+    // Short on memory: the shared 3D view (a whole WebView) goes first; it is rebuilt when next needed.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runCatching { Astra3DStage.trimMemory(level) }
+        runCatching { AstraDrive.trimMemory(level) }
     }
 
     private companion object {

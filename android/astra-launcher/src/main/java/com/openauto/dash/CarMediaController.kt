@@ -35,7 +35,9 @@ data class MediaState(
      * radio: live, with no length); empty otherwise. Already on the second
      * line, after the artist ([withStation]).
      */
-    val station: String = ""
+    val station: String = "",
+    /** Package name of the active media session (used to distinguish YouTube video vs audio apps). */
+    val packageName: String = ""
 )
 
 /**
@@ -327,7 +329,8 @@ class CarMediaController(private val context: Context) {
             // The unit's Bluetooth app names the track but has no cover: the phone's, where it sent one.
             artwork = artworkFor(track, metadata?.artwork())
                 ?: HeadUnitMedia.phone?.art?.takeIf { controller.packageName == HeadUnitMedia.BT_PACKAGE },
-            station = station
+            station = station,
+            packageName = controller.packageName
         ))
     }
 
@@ -547,11 +550,30 @@ class CarMediaController(private val context: Context) {
 
     /**
      * The session shown is the linked phone's own track, relayed by the unit's Bluetooth app.
-     * Such apps often ignore a session's commands; the phone itself never does.
+     * Such apps often ignore a session's commands; the phone itself never does. Not while the
+     * unit's own app plays that very track itself (a cast started from the phone): there the
+     * unit's app is the player to steer, and the phone is the one that was paused for it.
      */
-    private fun phoneRelayed(): String? = HeadUnitMedia.PHONE.takeIf {
-        sameTrack(HeadUnitMedia.phone?.title, activeController?.heardMetadata()?.getString(MediaMetadata.METADATA_KEY_TITLE))
+    private fun phoneRelayed(): String? {
+        val track = HeadUnitMedia.phone
+        val session = activeController
+        val pkg = runCatching { session?.packageName }.getOrNull()
+        val relays = relaysToPhone(
+            phoneTitle = track?.title,
+            phonePlaying = track?.playing == true,
+            sessionStock = pkg == null || HeadUnitMedia.isStock(pkg),
+            sessionMood = SessionMood.of(session?.heardPlayback()?.state),
+            sessionTitle = session?.heardMetadata()?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        )
+        return HeadUnitMedia.PHONE.takeIf { relays }
     }
+
+    /**
+     * The player the tile's buttons and bar steer: [HeadUnitMedia.PHONE] for the linked phone,
+     * a head unit player's package, or the media session's package. [CarSyncConfig] reads it
+     * to see whether the video a phone asked for is already on the screen.
+     */
+    fun shownPackage(): String? = stockShown ?: phoneRelayed() ?: activeController?.packageName
 
     /**
      * A Topway unit's Bluetooth app ignores its session's commands: they go through the
@@ -658,9 +680,53 @@ class CarMediaController(private val context: Context) {
         }
     }
 
+    private fun controllerFor(packageName: String?): MediaController? {
+        if (packageName.isNullOrBlank()) return activeController
+        return boundControllers.firstOrNull { it.packageName == packageName }
+            ?: activeController?.takeIf { it.packageName == packageName }
+    }
+
+    /** Current extrapolated playback position (ms) for a specific app session when active. */
+    fun positionMsFor(packageName: String?): Long {
+        val c = controllerFor(packageName) ?: return positionMs()
+        val state = c.heardPlayback() ?: return 0L
+        val base = state.position
+        return if (state.state == PlaybackState.STATE_PLAYING) {
+            val elapsed = SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
+            (base + (elapsed * state.playbackSpeed).toLong()).coerceAtLeast(0L)
+        } else {
+            base.coerceAtLeast(0L)
+        }
+    }
+
+    /** Sends a direct transport command (play, pause, seek, next, prev) to [packageName]'s session. */
+    fun controlPackage(packageName: String?, action: String, positionMs: Long = 0L): Boolean {
+        val c = controllerFor(packageName) ?: return false
+        val controls = c.transportControls
+        val posNow = positionMsFor(packageName)
+        runCatching {
+            when (action) {
+                "control_play", "play" -> {
+                    if (positionMs >= 1_000L && kotlin.math.abs(posNow - positionMs) > 6_000L) {
+                        controls.seekTo(positionMs)
+                    }
+                    controls.play()
+                }
+                "control_pause", "pause" -> controls.pause()
+                "control_seek", "seek" -> controls.seekTo(positionMs.coerceAtLeast(0L))
+                "control_next", "next" -> controls.skipToNext()
+                "control_prev", "prev" -> controls.skipToPrevious()
+                "play_pause" -> if (c.heardPlayback()?.state == PlaybackState.STATE_PLAYING) controls.pause() else controls.play()
+                else -> return false
+            }
+            return true
+        }
+        return false
+    }
+
     /**
      * Whether the player shown can be moved to a position, so the media tile
-     * draws its bar as a control with 5 second buttons rather than as an
+     * draws its bar as a control with 10 second buttons rather than as an
      * indicator that does nothing: the phone when its companion says it takes
      * seeks ([PhoneLink.mediaSeekOn], demo's own player always), an app on the
      * unit when its session takes `ACTION_SEEK_TO`. The firmware's Bluetooth
@@ -676,8 +742,8 @@ class CarMediaController(private val context: Context) {
 
     /**
      * Steps [deltaMs] from where the player is now, clamped to the track's length.
-     * The phone steps its own player (SEEK_BACK / SEEK_FORWARD), so five seconds
-     * stay five seconds however stale the position the unit counted on was;
+     * The phone steps its own player (SEEK_BACK / SEEK_FORWARD), so ten seconds
+     * stay ten seconds however stale the position the unit counted on was;
      * anything else is moved to what the bar shows plus [deltaMs].
      */
     fun seekBy(deltaMs: Long) {
@@ -768,6 +834,28 @@ internal fun stockTicks(shown: String?): Boolean =
 /** Whether the unit's session names the track the linked phone plays. */
 internal fun sameTrack(phoneTitle: String?, sessionTitle: String?): Boolean =
     !phoneTitle.isNullOrBlank() && phoneTitle.trim().equals(sessionTitle?.trim(), ignoreCase = true)
+
+/**
+ * Whether the media tile's buttons belong to the linked phone rather than to the session
+ * shown: the phone plays the track the unit's Bluetooth app only relays (Spotify, a podcast,
+ * YouTube Music heard over A2DP), and a relay ignores its own session's commands.
+ *
+ * The phone is the wrong player when it was paused for a cast: the companion opened the same
+ * video on this unit's own YouTube / YouTube Music, and those do take a seek. Then the unit's
+ * app has the picture, the sound and the bar, and the ±10 s buttons steer it.
+ */
+internal fun relaysToPhone(
+    phoneTitle: String?,
+    phonePlaying: Boolean,
+    sessionStock: Boolean,
+    sessionMood: SessionMood,
+    sessionTitle: String?
+): Boolean {
+    if (phoneTitle.isNullOrBlank() || !phonePlaying) return false
+    if (!sameTrack(phoneTitle, sessionTitle)) return false
+    val unitAppPlaysIt = !sessionStock && sessionMood == SessionMood.PLAYING
+    return !unitAppPlaysIt
+}
 
 internal fun artistBesideStation(state: MediaState): String =
     state.artist.removeSuffix(" · " + state.station).takeUnless { it == state.station }.orEmpty()

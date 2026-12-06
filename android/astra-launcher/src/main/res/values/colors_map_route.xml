@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The route line on Astra's red map (AstraMapLook): white with a red edge, so it stands
+     out over the red roads. Same names as the navigation library's, so these win. -->
+<resources>
+    <color name="maplibre_navigation_route_layer_blue">#FFFFFFFF</color>
+    <color name="maplibre_navigation_route_shield_layer_color">#FFFF1A12</color>
+    <color name="maplibre_navigation_route_layer_congestion_yellow">#FFFFC24A</color>
+    <color name="maplibre_navigation_route_layer_congestion_red">#FFFF6A52</color>
+    <color name="maplibre_navigation_route_upcoming_maneuver_arrow_color">#FFFFFFFF</color>
+    <color name="maplibre_navigation_route_upcoming_maneuver_arrow_border_color">#FFFF1A12</color>
+</resources>

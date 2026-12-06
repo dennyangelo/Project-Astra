@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.MyLocation
@@ -375,6 +376,14 @@ internal fun PhonePane() {
         "Open YouTube videos played on phone directly in headunit YouTube app",
         ytCast
     ) { ytCast = it; CarSyncConfig.setYoutubeCastSync(context, it) }
+
+    var ytTheater by remember { mutableStateOf(MediaMapStage.youtubeTheaterEnabled(context)) }
+    SettingsToggle(
+        Icons.Filled.PhoneAndroid,
+        "YouTube 2.7x Fullscreen (3-Modus Theater)",
+        "Opent YouTube schermvullend (zonder PiP) met GTA-minimap & kaart-widget via onderste pil",
+        ytTheater
+    ) { ytTheater = it; MediaMapStage.setYoutubeTheaterEnabled(context, it) }
 
     var ytmSync by remember { mutableStateOf(CarSyncConfig.ytMusicAppSync(context)) }
     SettingsToggle(

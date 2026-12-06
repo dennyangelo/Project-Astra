@@ -5,6 +5,18 @@
     <string name="status_off">Sharing is off</string>
     <string name="status_waiting">Waiting for the car</string>
     <string name="status_connected">Connected to %1$s</string>
+    <!-- The link's card in the shade (LinkService): the chip says the state in a word, the
+         second line what that means, and the card's two buttons what one can do about it. -->
+    <string name="link_chip_live">LIVE</string>
+    <string name="link_chip_waiting">WAITING</string>
+    <string name="link_chip_off">NO LINK</string>
+    <string name="link_detail_connected">The car gets your messages, calls and agenda.</string>
+    <string name="link_detail_waiting">Sharing is on: the car is let in when it comes.</string>
+    <string name="link_detail_unavailable">Nothing is listening: turn sharing off and on again.</string>
+    <string name="link_open">Open</string>
+    <string name="link_stop">Stop sharing</string>
+    <string name="service_channel_detail">Says whether the car is connected. No sound, no buzz.</string>
+
     <string name="status_no_car">No car paired yet</string>
     <string name="share_toggle">Share with the car</string>
     <string name="setup_title">Setup</string>
@@ -287,4 +299,7 @@
     <string name="pair_type">Type the code instead</string>
     <string name="pair_type_title">Type the car\'s code</string>
     <string name="pair_type_hint">The code under the QR on the car\'s screen</string>
+    <string name="hotspot_channel">Hotspot for the car</string>
+    <string name="hotspot_title">Turn on the hotspot for the car</string>
+    <string name="hotspot_text">The car is connected over Bluetooth but cannot reach this phone. Tap to switch the hotspot on, then the link comes up over Wi-Fi.</string>
 </resources>

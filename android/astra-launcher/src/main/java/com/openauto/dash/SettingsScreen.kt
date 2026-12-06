@@ -277,65 +277,22 @@ internal fun SettingsScreen(
     }
 
     val pane: @Composable (Modifier) -> Unit = { paneModifier ->
-        Box(modifier = paneModifier) { CompositionLocalProvider(LocalSettingsTarget provides target) {
-            if (deep != null) key(stack.size, deep) {
-                CompositionLocalProvider(LocalSheetInPane provides true) {
-                    when (deep) {
-                        Deep.CAR -> CarSettingsDialog(onDismiss = back)
-                        Deep.CAR_LOOK -> MyCarLookSheet(onDismiss = back)
-                        Deep.REVERSE -> ReverseViewSheet(onDismiss = back)
-                        Deep.SIGNALS -> SignalFinderSheet(onDismiss = back)
-                        Deep.AI -> AiSettingsDialog(onDismiss = back)
-                        Deep.UPKEEP -> UpkeepDialog(onDismiss = back)
-                        Deep.EXPLORER -> PidExplorerDialog(onDismiss = back)
-                        Deep.WHEEL -> SteeringWheelDialog(onDismiss = back)
-                        Deep.PLACES -> PlacesSheet(onDismiss = back)
-                        Deep.LANGUAGE -> LanguageSheet(onDismiss = back)
-                        Deep.SECOND_SCREEN -> SecondScreenSheet(onDismiss = back)
-                        Deep.LPG -> LpgTankSheet(onDismiss = back)
-                        Deep.MY_READINGS -> MyReadingsSheet(onDismiss = back)
-                        Deep.OBD -> ObdSheet(onPickObd = onPickObd, onDismiss = back)
-                        Deep.UNITS -> UnitsSheet(onDismiss = back)
-                        Deep.ACCESS -> AccessSheet(onPickObd = onPickObd, onDismiss = back)
-                        Deep.ABOUT -> AboutSheet(m, onDismiss = back)
-                        Deep.UNIT_TOOLS -> UnitToolsSheet(m, onBootLogo = { bootLogo = true }, onDismiss = back)
-                        Deep.MAP_SERVERS -> MapServersSheet(onDismiss = back)
-                        Deep.API_KEYS -> ApiKeysSheet(onDismiss = back)
-                        Deep.HEAD_UNIT -> HeadUnitSheet(onDismiss = back)
-                        Deep.TPMS -> UsbTpmsSheet(onDismiss = back)
-                        Deep.CAN -> UsbCanSheet(onDismiss = back)
-                        Deep.SENSOR_WATCH -> SensorWatchSheet(onDismiss = back)
-                        Deep.KEPT_CAMERAS -> KeptCamerasSheet(onDismiss = back)
-                        Deep.KEPT_LIMITS -> KeptLimitsSheet(onDismiss = back)
-                    }
-                }
-            }
-            // Each category keeps its own place: a long one scrolled down does not move the next.
-            if (deep == null) key(tab) {
-                val scroll = rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scroll)
-                        .padding(horizontal = 20.dp, vertical = 16.dp)
-                ) {
-                    when (tab) {
-                        SettingsTab.OVERVIEW -> Unit
-                        SettingsTab.ALERTS -> AlertsGrid()
-                        SettingsTab.SOUND -> SoundPane()
-                        SettingsTab.LOOK -> LookPane(theme)
-                        SettingsTab.DASHBOARD -> DashboardPane(m, theme)
-                        SettingsTab.CAR -> CarPane(open)
-                        SettingsTab.DIAGNOSTICS -> DiagnosticsPane(open)
-                        SettingsTab.DRIVING -> DrivingPane(m, open)
-                        SettingsTab.DEVICES -> DevicesPane(open)
-                        SettingsTab.HEAD_UNIT -> HeadUnitPane(open)
-                        SettingsTab.GENERAL -> GeneralPane(m, open)
-                    }
-                }
-                MoreBelow(scroll, Modifier.align(Alignment.BottomCenter))
-            }
-        } }
+        AstraTabPaneContent(
+            tab = tab,
+            theme = theme,
+            m = m,
+            stack = stack,
+            onDeep = open,
+            onBackDeep = back,
+            onPickObd = onPickObd,
+            onBootLogo = { bootLogo = true },
+            onGo = { t, path, searched ->
+                go(t, path)
+                target = searched?.let(context::getString)
+            },
+            target = target,
+            modifier = paneModifier
+        )
     }
 
     SolidCard(modifier = modifier) {
@@ -368,6 +325,88 @@ internal fun SettingsScreen(
     }
 
     if (bootLogo) BootLogoDialog(onDismiss = { bootLogo = false })
+}
+
+/** Shared inner settings content rendered inside [AllSettingsActivity] without leaving the new layout. */
+@Composable
+internal fun AstraTabPaneContent(
+    tab: SettingsTab,
+    theme: ThemeState,
+    m: TopBarModel,
+    stack: List<Deep>,
+    onDeep: (Deep) -> Unit,
+    onBackDeep: () -> Unit,
+    onPickObd: () -> Unit,
+    onBootLogo: () -> Unit,
+    onGo: (SettingsTab, List<Deep>, Int?) -> Unit = { _, _, _ -> },
+    target: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val deep = stack.lastOrNull()
+    if (tab == SettingsTab.OVERVIEW && deep == null) {
+        ForYou(m, onGo, modifier)
+        return
+    }
+    Box(modifier = modifier) {
+        CompositionLocalProvider(LocalSettingsTarget provides target) {
+            if (deep != null) key(stack.size, deep) {
+                CompositionLocalProvider(LocalSheetInPane provides true) {
+                    when (deep) {
+                        Deep.CAR -> CarSettingsDialog(onDismiss = onBackDeep)
+                        Deep.CAR_LOOK -> MyCarLookSheet(onDismiss = onBackDeep)
+                        Deep.REVERSE -> ReverseViewSheet(onDismiss = onBackDeep)
+                        Deep.SIGNALS -> SignalFinderSheet(onDismiss = onBackDeep)
+                        Deep.AI -> AiSettingsDialog(onDismiss = onBackDeep)
+                        Deep.UPKEEP -> UpkeepDialog(onDismiss = onBackDeep)
+                        Deep.EXPLORER -> PidExplorerDialog(onDismiss = onBackDeep)
+                        Deep.WHEEL -> SteeringWheelDialog(onDismiss = onBackDeep)
+                        Deep.PLACES -> PlacesSheet(onDismiss = onBackDeep)
+                        Deep.LANGUAGE -> LanguageSheet(onDismiss = onBackDeep)
+                        Deep.SECOND_SCREEN -> SecondScreenSheet(onDismiss = onBackDeep)
+                        Deep.LPG -> LpgTankSheet(onDismiss = onBackDeep)
+                        Deep.MY_READINGS -> MyReadingsSheet(onDismiss = onBackDeep)
+                        Deep.OBD -> ObdSheet(onPickObd = onPickObd, onDismiss = onBackDeep)
+                        Deep.UNITS -> UnitsSheet(onDismiss = onBackDeep)
+                        Deep.ACCESS -> AccessSheet(onPickObd = onPickObd, onDismiss = onBackDeep)
+                        Deep.ABOUT -> AboutSheet(m, onDismiss = onBackDeep)
+                        Deep.UNIT_TOOLS -> UnitToolsSheet(m, onBootLogo = onBootLogo, onDismiss = onBackDeep)
+                        Deep.MAP_SERVERS -> MapServersSheet(onDismiss = onBackDeep)
+                        Deep.API_KEYS -> ApiKeysSheet(onDismiss = onBackDeep)
+                        Deep.HEAD_UNIT -> HeadUnitSheet(onDismiss = onBackDeep)
+                        Deep.TPMS -> UsbTpmsSheet(onDismiss = onBackDeep)
+                        Deep.CAN -> UsbCanSheet(onDismiss = onBackDeep)
+                        Deep.SENSOR_WATCH -> SensorWatchSheet(onDismiss = onBackDeep)
+                        Deep.KEPT_CAMERAS -> KeptCamerasSheet(onDismiss = onBackDeep)
+                        Deep.KEPT_LIMITS -> KeptLimitsSheet(onDismiss = onBackDeep)
+                    }
+                }
+            }
+            if (deep == null) key(tab) {
+                val scroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scroll)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    when (tab) {
+                        SettingsTab.OVERVIEW -> Unit
+                        SettingsTab.ALERTS -> AlertsGrid()
+                        SettingsTab.SOUND -> SoundPane()
+                        SettingsTab.LOOK -> LookPane(theme)
+                        SettingsTab.DASHBOARD -> DashboardPane(m, theme)
+                        SettingsTab.CAR -> CarPane(onDeep)
+                        SettingsTab.DIAGNOSTICS -> DiagnosticsPane(onDeep)
+                        SettingsTab.DRIVING -> DrivingPane(m, onDeep)
+                        SettingsTab.DEVICES -> DevicesPane(onDeep)
+                        SettingsTab.HEAD_UNIT -> HeadUnitPane(onDeep)
+                        SettingsTab.GENERAL -> GeneralPane(m, onDeep)
+                    }
+                }
+                MoreBelow(scroll, Modifier.align(Alignment.BottomCenter))
+            }
+        }
+    }
 }
 
 @Composable
@@ -865,6 +904,8 @@ private fun LookPane(theme: ThemeState) {
     Spacer(Modifier.height(20.dp))
     StartAnimationSetting()
     Spacer(Modifier.height(20.dp))
+    UnitBarFxSetting()
+    Spacer(Modifier.height(20.dp))
     ScreenOrientationSetting()
     DeadStripRows()
     // The unit's bar is moved through the shell: not in the Play edition.
@@ -885,6 +926,7 @@ private fun DashboardPane(m: TopBarModel, theme: ThemeState) {
     BarItemsSetting()
     Spacer(Modifier.height(20.dp))
     NavigationSetting(theme)
+    RailItemsSetting(theme.rail)
     Spacer(Modifier.height(12.dp))
     MomentsRow(m.onMoments)
     SettingsRow(Icons.Filled.Dashboard, stringResource(R.string.templates_button), null, m.onTemplates)
@@ -942,6 +984,7 @@ internal fun BarSettingsSheet(theme: ThemeState, onDismiss: () -> Unit) {
             BarItemsSetting()
             Spacer(Modifier.height(20.dp))
             NavigationSetting(theme)
+            RailItemsSetting(theme.rail)
         }
     }
 }

@@ -1,7 +1,18 @@
 package com.openauto.dash
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+
+internal val AstraGoogleSans = FontFamily(
+    Font(R.font.google_sans_regular, FontWeight.Normal),
+    Font(R.font.google_sans_medium, FontWeight.Medium),
+    Font(R.font.google_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.google_sans_bold, FontWeight.Bold),
+    Font(R.font.google_sans_extrabold, FontWeight.ExtraBold)
+)
 
 /*
  * The type scale for a screen read at arm's length while driving.
@@ -15,14 +26,20 @@ import androidx.compose.ui.unit.sp
  */
 internal val DashTypography: Typography = Typography().let { m ->
     m.copy(
-        titleLarge = m.titleLarge.copy(fontSize = 24.sp, lineHeight = 30.sp),
-        titleMedium = m.titleMedium.copy(fontSize = 20.sp, lineHeight = 26.sp),
-        titleSmall = m.titleSmall.copy(fontSize = 18.sp, lineHeight = 24.sp),
-        bodyLarge = m.bodyLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
-        bodyMedium = m.bodyMedium.copy(fontSize = 16.sp, lineHeight = 22.sp),
-        bodySmall = m.bodySmall.copy(fontSize = 14.sp, lineHeight = 20.sp),
-        labelLarge = m.labelLarge.copy(fontSize = 16.sp, lineHeight = 22.sp),
-        labelMedium = m.labelMedium.copy(fontSize = 16.sp, lineHeight = 20.sp),
-        labelSmall = m.labelSmall.copy(fontSize = 14.sp, lineHeight = 18.sp)
+        displayLarge = m.displayLarge.copy(fontFamily = AstraGoogleSans),
+        displayMedium = m.displayMedium.copy(fontFamily = AstraGoogleSans),
+        displaySmall = m.displaySmall.copy(fontFamily = AstraGoogleSans),
+        headlineLarge = m.headlineLarge.copy(fontFamily = AstraGoogleSans),
+        headlineMedium = m.headlineMedium.copy(fontFamily = AstraGoogleSans),
+        headlineSmall = m.headlineSmall.copy(fontFamily = AstraGoogleSans),
+        titleLarge = m.titleLarge.copy(fontFamily = AstraGoogleSans, fontSize = 24.sp, lineHeight = 30.sp),
+        titleMedium = m.titleMedium.copy(fontFamily = AstraGoogleSans, fontSize = 20.sp, lineHeight = 26.sp),
+        titleSmall = m.titleSmall.copy(fontFamily = AstraGoogleSans, fontSize = 18.sp, lineHeight = 24.sp),
+        bodyLarge = m.bodyLarge.copy(fontFamily = AstraGoogleSans, fontSize = 18.sp, lineHeight = 24.sp),
+        bodyMedium = m.bodyMedium.copy(fontFamily = AstraGoogleSans, fontSize = 16.sp, lineHeight = 22.sp),
+        bodySmall = m.bodySmall.copy(fontFamily = AstraGoogleSans, fontSize = 14.sp, lineHeight = 20.sp),
+        labelLarge = m.labelLarge.copy(fontFamily = AstraGoogleSans, fontSize = 16.sp, lineHeight = 22.sp),
+        labelMedium = m.labelMedium.copy(fontFamily = AstraGoogleSans, fontSize = 16.sp, lineHeight = 20.sp),
+        labelSmall = m.labelSmall.copy(fontFamily = AstraGoogleSans, fontSize = 14.sp, lineHeight = 18.sp)
     )
 }

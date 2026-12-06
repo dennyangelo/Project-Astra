@@ -245,6 +245,10 @@
     <string name="settings_side_rail_detail">Przyciski paska stoją po stronie kierowcy, wzdłuż ekranu</string>
     <string name="settings_tabs_nav">Karty zamiast przesuwania</string>
     <string name="settings_tabs_nav_detail">Pulpity wybiera się dotykiem w pasku bocznym; wymaga paska. Włącza się samo, gdy pod pulpitami jest aplikacja z mapą.</string>
+    <string name="settings_rail_items">Przyciski paska bocznego</string>
+    <string name="rail_items_hint">Dotknij przycisku, aby usunąć go z paska bocznego lub przywrócić; strzałki ustawiają kolejność.</string>
+    <string name="rail_items_off">Pasek boczny jest wyłączony: włącz go powyżej, aby korzystać z tych przycisków.</string>
+
     <string name="about_free_open_source">Astra jest darmowy.</string>
     <string name="about_updates_play">Aktualizacje pochodzą z Google Play</string>
     <string name="settings_obd_source_label">Dane OBD z</string>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The car on the map, seen from above, nose up (the puck turns it with the heading):
+     Astra red body, black glass, white edge so it reads on the red roads. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="34dp" android:height="56dp"
+    android:viewportWidth="34" android:viewportHeight="56">
+    <!-- glow -->
+    <path android:fillColor="#55FF1A12"
+        android:pathData="M17,0C27,0 33,4 33,12L33,46C33,53 27,56 17,56C7,56 1,53 1,46L1,12C1,4 7,0 17,0Z" />
+    <!-- body -->
+    <path android:fillColor="#FFFF1A12" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.4"
+        android:pathData="M17,3C25,3 29,6.5 29.5,13L29.5,45C29.5,50.5 25,53 17,53C9,53 4.5,50.5 4.5,45L4.5,13C5,6.5 9,3 17,3Z" />
+    <!-- windscreen -->
+    <path android:fillColor="#FF0B0B0D"
+        android:pathData="M8,17.5C11,15.2 23,15.2 26,17.5L24.3,24.5C20,23.4 14,23.4 9.7,24.5Z" />
+    <!-- roof -->
+    <path android:fillColor="#FFC8140E"
+        android:pathData="M9.7,25.5C14,24.6 20,24.6 24.3,25.5L24.3,38C20,38.8 14,38.8 9.7,38Z" />
+    <!-- rear window -->
+    <path android:fillColor="#FF0B0B0D"
+        android:pathData="M9.7,39.3C14,40.1 20,40.1 24.3,39.3L25.5,44.5C21,46 13,46 8.5,44.5Z" />
+    <!-- headlights -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M7.5,7.2L11.5,5.6L11.8,7.4L8,9Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M26.5,7.2L22.5,5.6L22.2,7.4L26,9Z" />
+    <!-- mirrors -->
+    <path android:fillColor="#FFFF1A12" android:pathData="M4.5,19L1.8,18.4L1.8,20.6L4.5,21.2Z" />
+    <path android:fillColor="#FFFF1A12" android:pathData="M29.5,19L32.2,18.4L32.2,20.6L29.5,21.2Z" />
+</vector>

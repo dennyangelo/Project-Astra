@@ -40,7 +40,7 @@ internal object CarWhereabouts {
                 launch {
                     ParkingStore.load(context)
                     ParkingStore.spot.filterNotNull().collect { spot ->
-                        if (!DemoMode.isOn) send(CarLocation(spot.lat, spot.lng, spot.savedAt, saved = true))
+                        if (!DemoMode.isOn) send(CarLocation(spot.lat, spot.lng, spot.savedAt, saved = true, headingDeg = LocationFeed.headingDeg.value))
                     }
                 }
                 // Where the car stands as the link comes up (just started, or parked with the phone near).
@@ -83,5 +83,10 @@ internal object CarWhereabouts {
     private fun speedKmh(fix: Location): Int? =
         speedKmhNow(K.VEHICLE_SPEED) ?: if (fix.hasSpeed()) Math.round(fix.speed * 3.6f) else null
 
-    private fun Location.toCarLocation() = CarLocation(latitude, longitude, time)
+    private fun Location.toCarLocation() = CarLocation(
+        latitude,
+        longitude,
+        time,
+        headingDeg = LocationFeed.headingDeg.value ?: if (hasBearing()) bearing else null
+    )
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -102,14 +103,22 @@ object RadarOverlay {
     /** How close the nearest thing is, 1 the closest; past [Radar.MAX_LEVEL] for nothing near. */
     private fun level(r: Radar): Int = r.closest ?: (Radar.MAX_LEVEL + 1)
 
-    /** The sensors to show, or null when there's no radar up: the picker's made-up ones while it is tried. */
+    /** The sensors to show, or null when there's no radar up: RearCam test, picker preview, or live car sensors. */
     val alert: StateFlow<Radar?> =
-        combine(carRadar, snoozedAt, AlertPreview.radar) { radar, snooze, preview ->
-            preview ?: radar?.takeIf { snooze == null || level(it) < snooze }
+        combine(carRadar, snoozedAt, AlertPreview.radar, Modal3DHost.rearcamTestState) { radar, snooze, preview, rearcamTest ->
+            rearcamTest?.radar ?: preview ?: radar?.takeIf { snooze == null || level(it) < snooze }
         }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    /** A tap on the radar or beside it: away until something gets closer. */
+    /** A tap on the radar or beside it: closes preview immediately, or snoozes live radar until closer. */
     fun dismiss() {
+        if (Modal3DHost.rearcamTestState.value != null) {
+            Modal3DHost.stopRearcamTest()
+            return
+        }
+        if (AlertPreview.radar.value != null) {
+            AlertPreview.stop()
+            return
+        }
         carRadar.value?.let { snoozedAt.value = level(it) }
     }
 
@@ -152,9 +161,11 @@ object RadarOverlay {
             }
         }
         scope.launch {
-            combine(style, AlertStyleStore.radarAt) { s, at -> s to at }.collect { (style, chosen) ->
+            combine(style, AlertStyleStore.radarAt, Modal3DStyleDb.styleFlow(app)) { s, at, dbStyle -> Triple(s, at, dbStyle) }.collect { (style, chosen, dbStyle) ->
                 if (style != null) {
                     hiding?.cancel()
+                    val use3d = Modal3DHost.use3dPdc(app) && style != AlertStyle.PILL && style != AlertStyle.BANNER
+                    val effectiveStyle = if (use3d && dbStyle.overlayOnScreen) AlertStyle.FULL else style
                     val at = placementOf(AlertKind.RADAR, chosen, app)
                     if (at != windowAt) {
                         window?.removeNow()
@@ -165,7 +176,7 @@ object RadarOverlay {
                         app, "radar", at.gravity, aboveCamera = { true }, rank = AlertKind.RADAR.rank,
                         onOutsideTap = ::dismiss
                     ).also { window = it }
-                    if (w.canShow()) w.show(style) { RadarAlertContent(style) }
+                    if (w.canShow()) w.show(effectiveStyle, transparentBackdrop = use3d && dbStyle.overlayOnScreen) { RadarAlertContent(effectiveStyle) }
                 } else if (hiding?.isActive != true) {
                     hiding = launch {
                         delay(LINGER_MS)
@@ -186,10 +197,38 @@ internal fun RadarAlertContent(style: AlertStyle) {
 }
 
 @Composable
-private fun RadarAlert(radar: Radar, style: AlertStyle) = when (style) {
-    AlertStyle.PILL -> RadarPill(radar)
-    AlertStyle.PANEL -> RadarPanel(radar)
-    else -> RadarCard(radar)
+private fun RadarAlert(radar: Radar, style: AlertStyle) {
+    val context = LocalContext.current
+    val rearcamTest by Modal3DHost.rearcamTestState.collectAsState()
+    if (Modal3DHost.use3dPdc(context) && style != AlertStyle.PILL && style != AlertStyle.BANNER) {
+        val activeRearcam = rearcamTest
+        if (activeRearcam != null) {
+            RearCam3DModalWebView(
+                radar = activeRearcam.radar,
+                steeringDeg = activeRearcam.steeringDeg,
+                showStaticGuides = true,
+                showBootLine = activeRearcam.showBoot,
+                transparent = false,
+                viewIdx = activeRearcam.viewIdx,
+                style = style,
+                embedded = false,
+                onDismiss = { RadarOverlay.dismiss() }
+            )
+            return
+        }
+        Pdc3DModalWebView(
+            radar = radar,
+            style = style,
+            embedded = false,
+            onDismiss = { RadarOverlay.dismiss() }
+        )
+        return
+    }
+    when (style) {
+        AlertStyle.PILL -> RadarPill(radar)
+        AlertStyle.PANEL -> RadarPanel(radar)
+        else -> RadarCard(radar)
+    }
 }
 
 /** A level's colour: red when close, amber, then green far away; faint when clear. */

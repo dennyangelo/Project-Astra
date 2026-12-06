@@ -19,8 +19,8 @@
     <string name="phone_carrier_auto_detail">Primero Bluetooth, el punto de acceso del teléfono si Bluetooth no encuentra a nadie</string>
     <string name="phone_carrier_bluetooth_detail">Sin punto de acceso, pero los envíos grandes como la imagen del coche van más lentos</string>
     <string name="phone_carrier_wifi_detail">Más rápido, pero el punto de acceso del teléfono debe estar activado</string>
-    <string name="phone_gps">Usar el GPS del teléfono</string>
-    <string name="phone_gps_detail">Con el teléfono enlazado, su GPS sustituye al de la unidad: más satélites, posición en segundos</string>
+    <string name="phone_gps">GPS del teléfono como respaldo</string>
+    <string name="phone_gps_detail">Primero cuenta el GPS del propio equipo. Mientras no tenga posición propia (un garaje, un arranque en frío), entra el del teléfono: más satélites, posición en segundos</string>
     <string name="phone_unit_notifs">Notificaciones de la unidad</string>
     <string name="phone_unit_notifs_detail">Mostrar las notificaciones de la propia unidad, como los SMS de su SIM, junto a las del teléfono</string>
     <string name="phone_gps_in_use">En uso: %1$d satélites del teléfono</string>
@@ -88,4 +88,8 @@
     <string name="phone_keypad_delete">Borrar la última cifra</string>
     <string name="phone_unit_app">App de teléfono de la unidad</string>
     <string name="phone_pair_typed">¿Sin cámara? Escribe este código en la app</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Conectar el teléfono</string>
+    <string name="phone_connect_profile">Conectar %1$s</string>
+    <string name="phone_connect_detail">Busca %1$s por Bluetooth o en su punto de acceso</string>
 </resources>

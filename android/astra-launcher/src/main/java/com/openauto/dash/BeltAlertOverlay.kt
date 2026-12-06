@@ -54,9 +54,18 @@ object BeltAlertOverlay {
             testState != null || preview || (RomPopups.Kind.BELT in replaced && unbuckled && !hidden)
         }.stateIn(scope, SharingStarted.Eagerly, false)
 
+    /**
+     * The open belt for Astra Drive's gordels scene: the car's own signal, whether or not the
+     * firmware's belt pop-up is replaced ([alert] waits for that, the scene must not).
+     */
+    val forScene: StateFlow<Boolean> =
+        combine(_unbuckledMoving, AlertPreview.belt, dismissed, Modal3DHost.beltTestState) { unbuckled, preview, hidden, testState ->
+            testState != null || preview || (unbuckled && !hidden)
+        }.stateIn(scope, SharingStarted.Eagerly, false)
+
     internal fun dismiss() {
-        if (Modal3DHost.beltTestState.value != null) {
-            Modal3DHost.beltTestState.value = null
+        if (Modal3DHost.beltTestState.value != null || Modal3DHost.beltTestSeats.value != null) {
+            Modal3DHost.stopBeltTest()
             return
         }
         if (AlertPreview.belt.value) {
@@ -67,8 +76,9 @@ object BeltAlertOverlay {
     }
 
     val style: StateFlow<AlertStyle?> =
-        combine(alert, AlertStyleStore.styles, UnitSignals.projectionOnScreen) { on, styles, projected ->
-            if (!on) null else if (projected) AlertStyle.PILL else styles.of(AlertKind.BELT)
+        combine(alert, AlertStyleStore.styles, UnitSignals.projectionOnScreen, AstraDrive.takesOverAlerts) { on, styles, projected, inDrive ->
+            // Astra Drive on screen shows the open belt as its own scene: no pop-up over it
+            if (!on || inDrive) null else if (projected) AlertStyle.PILL else styles.of(AlertKind.BELT)
         }.arbitrated(AlertKind.BELT).stateIn(scope, SharingStarted.Eagerly, null)
 
     fun start(context: Context) {
@@ -99,9 +109,11 @@ object BeltAlertOverlay {
             }
         }
         scope.launch {
-            style.collect { style ->
+            combine(style, Modal3DStyleDb.styleFlow(app)) { s, dbStyle -> s to dbStyle }.collect { (style, dbStyle) ->
+                val use3d = Modal3DHost.use3dBelt(app) && (style == AlertStyle.FULL || style == AlertStyle.CARD || style == AlertStyle.PANEL)
+                val effectiveStyle = if (style != null && use3d && dbStyle.overlayOnScreen) AlertStyle.FULL else style
                 val w = window ?: AlertWindow(app, "belt", AlertKind.BELT.cardAt.gravity, rank = AlertKind.BELT.rank).also { window = it }
-                if (style != null && w.canShow()) w.show(style) { BeltAlert(style) } else window?.hide()
+                if (effectiveStyle != null && w.canShow()) w.show(effectiveStyle, transparentBackdrop = use3d && dbStyle.overlayOnScreen) { BeltAlert(effectiveStyle) } else window?.hide()
             }
         }
     }
@@ -114,10 +126,16 @@ internal fun beltReminder(driverUnbuckled: Boolean, @Suppress("UNUSED_PARAMETER"
 internal fun BeltAlert(style: AlertStyle) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val testState by Modal3DHost.beltTestState.collectAsState()
-    if (Modal3DHost.use3dBelt(context) && (style == AlertStyle.FULL || style == AlertStyle.CARD)) {
+    val testSeats by Modal3DHost.beltTestSeats.collectAsState()
+    if (Modal3DHost.use3dBelt(context) && (style == AlertStyle.FULL || style == AlertStyle.CARD || style == AlertStyle.PANEL)) {
         Belt3DModalWebView(
             buckled = (testState == 0),
-            onDismiss = { if (Modal3DHost.tapToDismiss(context)) BeltAlertOverlay.dismiss() }
+            seats = testSeats,
+            style = style,
+            onDismiss = {
+                val testing = testState != null || testSeats != null || AlertPreview.belt.value
+                if (testing || Modal3DHost.tapToDismiss(context)) BeltAlertOverlay.dismiss()
+            }
         )
         return
     }

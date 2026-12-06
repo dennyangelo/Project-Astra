@@ -13,12 +13,16 @@ import java.util.Base64
  * then prove they hold on every connection. Anyone who sees the code can pair,
  * so it is only shown on demand and replaced each time.
  *
- * `dashwheel://pair?v=1&id=<hex>&n=<name>&k=<base64url secret>`
+ * `astra://pair?v=1&id=<hex>&n=<name>&k=<base64url secret>`
  *
  * A second-screen display (the Raspberry Pi) shows the same offer under
- * `dashwheel://display?…` ([Kind.DISPLAY]): the phone scans it and hands it to
+ * `astra://display?…` ([Kind.DISPLAY]): the phone scans it and hands it to
  * the head unit, which then dials the display with it. The other host keeps an
  * older companion app from taking a display's code for a head unit's.
+ *
+ * The old `dashwheel://` links are still read ([LEGACY_SCHEME]): a code a phone
+ * has kept, or an older companion app, goes on working. Only what this side
+ * prints is `astra://`.
  *
  * For a phone whose camera can't read the QR, the same offer is also a [code]
  * to type: a 120-bit seed in Crockford base32 (`7KQ2-M9XA-…`, 6 groups of 4),
@@ -43,7 +47,11 @@ class PairingOffer(
             (unitIp?.takeIf { it.isNotBlank() }?.let { "&ip=${URLEncoder.encode(it, "UTF-8")}" } ?: "")
 
     companion object {
-        const val SCHEME = "dashwheel"
+        /** The scheme this side prints: the Astra app's, not the old Dashwheel one. */
+        const val SCHEME = "astra"
+
+        /** Links printed before the app was named Astra: still read, never written. */
+        const val LEGACY_SCHEME = "dashwheel"
         const val HOST = "pair"
         private const val VERSION = 1
         const val SECRET_BYTES = 32
@@ -84,7 +92,7 @@ class PairingOffer(
         fun parse(text: String): PairingOffer? {
             if (':' !in text) return parseCode(text)
             val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return null
-            if (!uri.scheme.equals(SCHEME, ignoreCase = true)) return null
+            if (!uri.scheme.equals(SCHEME, ignoreCase = true) && !uri.scheme.equals(LEGACY_SCHEME, ignoreCase = true)) return null
             val kind = Kind.entries.firstOrNull { uri.host.equals(it.host, ignoreCase = true) } ?: return null
             val params = uri.rawQuery.orEmpty().split('&').mapNotNull { part ->
                 val eq = part.indexOf('=')

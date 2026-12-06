@@ -8,8 +8,9 @@ import java.io.File
 class AutomationDocsTest {
 
     private val docs: String by lazy {
-        // Unit tests run from the module's folder.
-        listOf(File("../docs/automation.md"), File("docs/automation.md")).first { it.exists() }.readText()
+        // Unit tests run from the module's folder (android/astra-launcher); the docs sit at the root.
+        listOf(File("../docs/automation.md"), File("../../docs/automation.md"), File("docs/automation.md"))
+            .first { it.exists() }.readText()
     }
 
     @Test

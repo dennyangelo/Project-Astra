@@ -245,6 +245,10 @@
     <string name="settings_side_rail_detail">I pulsanti della barra stanno dal lato del guidatore, lungo lo schermo</string>
     <string name="settings_tabs_nav">Schede al posto dello scorrimento</string>
     <string name="settings_tabs_nav_detail">I pannelli si toccano nella barra laterale; serve la barra. Si attiva da solo quando un\'app di mappe sta sotto i pannelli.</string>
+    <string name="settings_rail_items">Pulsanti della barra laterale</string>
+    <string name="rail_items_hint">Tocca un pulsante per toglierlo dalla barra laterale o rimetterlo; le frecce stabiliscono l\'ordine.</string>
+    <string name="rail_items_off">La barra laterale è disattivata: attivala sopra per usare questi pulsanti.</string>
+
     <string name="about_free_open_source">Astra è gratuito.</string>
     <string name="about_updates_play">Gli aggiornamenti arrivano da Google Play</string>
     <string name="settings_obd_source_label">Dati OBD da</string>

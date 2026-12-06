@@ -17,7 +17,7 @@
         height: 100%;
         overflow: hidden;
         background: transparent;
-        font-family: 'Roboto', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        font-family: 'Google Sans', 'Product Sans', 'Roboto', 'Segoe UI', system-ui, -apple-system, sans-serif;
         color: #ffffff;
         user-select: none;
         display: flex;
@@ -27,7 +27,7 @@
       .backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.72);
+        background: transparent;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -39,14 +39,12 @@
       }
       .card {
         position: relative;
-        width: 430px;
-        height: 470px;
+        width: 100%;
+        height: 100%;
         border-radius: 26px;
-        background: #020203;
-        border: 1px solid rgba(255, 255, 255, 0.11);
-        box-shadow:
-          0 28px 70px rgba(0, 0, 0, 0.92),
-          inset 0 1px 0 rgba(255, 255, 255, 0.07);
+        background: #000000;
+        border: none;
+        box-shadow: none;
         display: flex;
         flex-direction: column;
         overflow: hidden;
@@ -90,16 +88,16 @@
         letter-spacing: 0.06em;
         padding: 3.5px 8.5px;
         border-radius: 999px;
-        background: rgba(6, 6, 9, 0.78);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        color: rgba(255, 255, 255, 0.36);
+        background: rgba(12, 12, 16, 0.86);
+        border: none;
+        color: rgba(255, 255, 255, 0.42);
         transition: all 0.2s ease;
       }
       .pill.active {
-        background: rgba(255, 0, 0, 0.24);
-        border-color: #ff0000;
+        background: rgba(255, 23, 68, 0.28);
+        border: none;
         color: #ffffff;
-        box-shadow: 0 0 10px rgba(255, 0, 0, 0.38);
+        box-shadow: 0 0 14px rgba(255, 23, 68, 0.52);
       }
       #gear-btn {
         position: absolute;

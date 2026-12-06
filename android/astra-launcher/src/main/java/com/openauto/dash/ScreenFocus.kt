@@ -127,7 +127,7 @@ internal object ScreenFocus {
  * Nothing at all with one screen in use. Takes no touches.
  */
 @Composable
-internal fun ScreenFocusMark(screen: Int, accent: Color = DashColors.Accent) {
+internal fun ScreenFocusMark(screen: Int, accent: Color? = null) {
     val buttons by SteeringWheelStore.buttons.collectAsState()
     val chosen by ScreenFocus.second.collectAsState()
     val status by SecondScreenController.status.collectAsState()
@@ -141,6 +141,7 @@ internal fun ScreenFocusMark(screen: Int, accent: Color = DashColors.Accent) {
         flash.animateTo(0f, tween(ScreenFocus.FLASH_MS.toInt()))
     }
     if (marked == null) return
+    val resolvedAccent = accent ?: DashColors.Accent
     Box(
         Modifier.fillMaxSize().drawBehind {
             // Read while drawing: the fade redraws the frame, not the screen under it.
@@ -148,13 +149,13 @@ internal fun ScreenFocusMark(screen: Int, accent: Color = DashColors.Accent) {
             if (a <= 0f) return@drawBehind
             val w = 4.dp.toPx()
             drawRoundRect(
-                accent.copy(alpha = a), Offset(w / 2, w / 2), Size(size.width - w, size.height - w),
+                resolvedAccent.copy(alpha = a), Offset(w / 2, w / 2), Size(size.width - w, size.height - w),
                 CornerRadius(12.dp.toPx()), style = Stroke(w)
             )
         }
     ) {
         if (marked == screen) {
-            Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(10.dp).clip(CircleShape).background(accent))
+            Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(10.dp).clip(CircleShape).background(resolvedAccent))
         }
     }
 }

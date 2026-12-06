@@ -116,7 +116,7 @@ internal val GlyphPalette = DashPalette(
     TextSecondary = AstraBrandConfig.TextSecondary,
     Accent2 = AstraBrandConfig.AccentRedDark,
     Line = AstraBrandConfig.Line,
-    Glow = 0.35f,
+    Glow = 0.65f,
     Bare = true,
     BackgroundStops = listOf(
         AstraBrandConfig.BackgroundTop,
@@ -187,8 +187,8 @@ internal val glyphRed: Color get() = DashColors.Accent
 /** An unlit dot or segment: pale grey on the light panel, dark grey on the black one. */
 internal val glyphOff: Color get() = if (DashColors.Light) Color(0xFFD9D9D2) else Color(0xFF2A2A2A)
 
-/** The modules' hairline rim. */
-internal val glyphRim: Color get() = if (DashColors.Light) Color(0xFFD0D0C9) else Color(0xFF2B2B2B)
+/** The modules' hairline rim — transparent in dark Pixel mode (no strokes). */
+internal val glyphRim: Color get() = if (DashColors.Light) Color(0xFFD0D0C9) else Color.Transparent
 
 /**
  * The skin's mono face at [size] dp (whatever the system font scale); [caps]
@@ -243,15 +243,14 @@ internal fun Modifier.glyphModule(editing: Boolean = false, inset: Dp = GLYPH_IN
             val r = radius.toPx().coerceAtMost(min(w, h) / 2f)
             val plain = effects == DashEffects.NONE
             val fill: Brush = if (plain) SolidColor(card) else Brush.verticalGradient(
-                if (light) listOf(Color(0xFFFAFAF7), card) else listOf(Color(0xFF1B1B1B), card)
+                if (light) listOf(Color(0xFFFAFAF7), card) else listOf(Color(0xFF0E0E13), Color(0xFF09090D))
             )
-            val rim = if (editing) rimInk.copy(alpha = 1f).let { if (light) lerp(it, Color.Black, 0.3f) else lerp(it, Color.White, 0.25f) } else rimInk
+            val rim = if (editing) rimInk.copy(alpha = 1f).let { if (light) lerp(it, Color.Black, 0.3f) else Color.White.copy(alpha = 0.30f) } else rimInk
             val rimW = (if (editing) 1.5f else 1f) * density
             val rimStroke = Stroke(rimW, pathEffect = if (editing) PathEffect.dashPathEffect(floatArrayOf(10f * density, 7f * density)) else null)
             val half = rimW / 2f
-            val shadow = if (plain) null else if (light) floatArrayOf(1f, 2f, 0.04f, 4f, 6f, 0.03f, 8f, 11f, 0.02f)
-            else floatArrayOf(1f, 2f, 0.3f, 4f, 6f, 0.2f, 8f, 11f, 0.12f)
-            val catch = if (!plain) Color.White.copy(alpha = if (light) 1f else 0.08f) else null
+            val shadow = if (plain || !light) null else floatArrayOf(1f, 2f, 0.04f, 4f, 6f, 0.03f, 8f, 11f, 0.02f)
+            val catch = if (!plain && light) Color.White else null
             val screwR = 3.5f * density
             val screwFill = if (light) Color(0xFFCFCFC8) else Color(0xFF2E2E2E)
             val screwShade = if (light) Color(0x40000000) else Color(0x66000000)
@@ -269,9 +268,9 @@ internal fun Modifier.glyphModule(editing: Boolean = false, inset: Dp = GLYPH_IN
                     }
                 }
                 drawRoundRect(fill, cornerRadius = CornerRadius(r))
-                drawRoundRect(rim, Offset(half, half), Size(w - rimW, h - rimW), CornerRadius(r - half), style = rimStroke)
+                if (rim.alpha > 0f) drawRoundRect(rim, Offset(half, half), Size(w - rimW, h - rimW), CornerRadius(r - half), style = rimStroke)
                 if (catch != null) drawLine(catch, Offset(r, rimW + density * 0.5f), Offset(w - r, rimW + density * 0.5f), density)
-                if (screws) for (c in arrayOf(left, right)) {
+                if (screws && light) for (c in arrayOf(left, right)) {
                     drawCircle(screwFill, screwR, c)
                     drawArc(screwShade, 200f, 140f, false, Offset(c.x - screwR, c.y - screwR), Size(screwR * 2f, screwR * 2f), style = Stroke(density))
                     if (!plain) drawArc(screwLit, 20f, 140f, false, Offset(c.x - screwR, c.y - screwR), Size(screwR * 2f, screwR * 2f), style = Stroke(density * 0.8f))
@@ -343,17 +342,17 @@ private fun glyphBackdrop(light: Boolean, effects: DashEffects, page: Color, sig
     val h = size.height
     val dp = density
     val plain = effects == DashEffects.NONE
-    val base: Brush = if (plain) SolidColor(page) else Brush.verticalGradient(
-        if (light) listOf(Color(0xFFEFEFEB), Color(0xFFE6E6E1)) else listOf(Color(0xFF121212), Color(0xFF080808))
+    val base: Brush = if (plain || !light) SolidColor(Color(0xFF000000)) else Brush.verticalGradient(
+        listOf(Color(0xFFEFEFEB), Color(0xFFE6E6E1))
     )
-    val glow = if (plain) null else Brush.radialGradient(
-        listOf(if (light) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.035f), Color.Transparent),
+    val glow = if (plain || !light) null else Brush.radialGradient(
+        listOf(Color.White.copy(alpha = 0.45f), Color.Transparent),
         Offset(w / 2f, h * 0.42f), maxOf(w, h) * 0.6f
     )
     // The dot grid: one dot on a 16 dp tile, repeated by a shader (one rect to draw, not thousands of dots).
     val step = (16f * dp).roundToInt().coerceAtLeast(4)
     val tile = ImageBitmap(step, step)
-    Canvas(tile).drawCircle(Offset(step / 2f, step / 2f), 1.1f * dp, Paint().apply { color = if (light) Color(0xFFB9B9B2) else Color(0xFF2C2C2C) })
+    Canvas(tile).drawCircle(Offset(step / 2f, step / 2f), 1.1f * dp, Paint().apply { color = if (light) Color(0xFFB9B9B2) else Color.Transparent })
     val grid = ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
     // The side strips, in the pages' height (above the bar).
     val pagesH = (h - GLYPH_BAR.toPx()).coerceAtLeast(h * 0.5f)

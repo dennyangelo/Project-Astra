@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Astra Drive</title>
+<link rel="stylesheet" href="maplibre-gl.css">
+<style>
+  :root { --red: #ff1a12; --glow: 0 0 18px rgba(255,26,18,.55); }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: Roboto, "Segoe UI", Arial, sans-serif; color: #fff; -webkit-user-select: none; user-select: none; }
+  #map { position: absolute; inset: 0; }
+  #blur { position: absolute; inset: 0; pointer-events: none;
+    -webkit-mask-image: radial-gradient(ellipse 62% 58% at 50% 62%, transparent 55%, #000 100%);
+            mask-image: radial-gradient(ellipse 62% 58% at 50% 62%, transparent 55%, #000 100%); }
+  .card { background: rgba(0,0,0,.82); border: 1px solid rgba(255,26,18,.55); box-shadow: var(--glow); border-radius: 22px; }
+  #maneuver { position: absolute; left: 14px; top: 14px; display: none; align-items: center; gap: 14px; padding: 12px 18px 12px 12px; max-width: 62%; }
+  body[data-routing="1"] #maneuver { display: flex; }
+  #maneuver svg { width: 58px; height: 58px; fill: var(--red); filter: drop-shadow(0 0 6px rgba(255,26,18,.8)); flex: none; }
+  #maneuver .dist { font-size: 30px; font-weight: 700; line-height: 1; }
+  #maneuver .street { font-size: 16px; color: #c9cbd1; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #lanes { position: absolute; left: 14px; top: 104px; display: none; gap: 6px; padding: 8px 10px; }
+  .lane { width: 34px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: #0d0e11; }
+  .lane svg { width: 26px; height: 26px; fill: #4a4c53; }
+  .lane.on { background: rgba(255,26,18,.16); }
+  .lane.on svg { fill: var(--red); filter: drop-shadow(0 0 5px rgba(255,26,18,.9)); }
+  #searchBtn { position: absolute; right: 14px; top: 14px; width: 58px; height: 58px; display: flex; align-items: center; justify-content: center; }
+  #searchBtn svg { width: 28px; height: 28px; fill: #fff; }
+  #search { position: absolute; left: 14px; right: 86px; top: 14px; display: none; flex-direction: column; padding: 6px; }
+  body.searching #search { display: flex; }
+  body.searching #maneuver, body.searching #lanes { visibility: hidden; }
+  #q { background: transparent; border: 0; outline: 0; color: #fff; font-size: 20px; padding: 12px 14px; }
+  #results { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow: auto; }
+  #results li { padding: 12px 14px; border-top: 1px solid #1c1d21; display: flex; flex-direction: column; }
+  #results li span { color: #8d8f96; font-size: 14px; margin-top: 2px; }
+  #results li:active { background: rgba(255,26,18,.15); }
+  #bottom { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; gap: 10px; align-items: center; }
+  #eta { padding: 12px 18px; font-size: 18px; font-weight: 600; display: none; }
+  body[data-routing="1"] #eta { display: block; }
+  .pill { padding: 12px 18px; font-size: 16px; display: flex; align-items: center; }
+  #recenter { display: none; margin-left: auto; }
+  /* the car simulator is on: what the map shows is not the car */
+  #sim { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 70; display: none;
+    padding: 4px 14px; border-radius: 999px; background: #ff1a12; color: #fff; font: 700 13px/1.4 system-ui, sans-serif; letter-spacing: 2px;
+    box-shadow: 0 0 18px rgba(255, 26, 18, 0.6); }
+  body[data-sim="1"] #sim { display: block; }
+  body[data-view="free"] #recenter { display: flex; } /* in the overview its own button goes back */
+  #overview, #stop { display: none; }
+  body[data-routing="1"] #overview, body[data-routing="1"] #stop { display: flex; }
+  #stop { color: var(--red); }
+  #emergency { position: absolute; left: 50%; transform: translateX(-50%); top: 170px; display: none; align-items: center; gap: 10px; padding: 12px 20px; font-size: 18px; font-weight: 700;
+    animation: strobe .5s steps(2) infinite; }
+  @keyframes strobe { 0% { border-color: #ff1a12; box-shadow: 0 0 24px rgba(255,26,18,.8); } 100% { border-color: #1a5cff; box-shadow: 0 0 24px rgba(26,92,255,.8); } }
+  #toast { position: absolute; left: 50%; bottom: 90px; transform: translate(-50%, 20px); opacity: 0; transition: all .35s cubic-bezier(.2,.8,.2,1); padding: 12px 20px; }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { display: none; }
+  /* film transitions: a dip through black between the map and the engine's scenes */
+  #fade { position: absolute; inset: 0; z-index: 50; background: #000; opacity: 0; pointer-events: none; will-change: opacity; }
+  #emergency, #toast { z-index: 60; }
+  /* a climate change: the two temperatures, the fan and what is on, over the map for a few seconds */
+  #climate { position: absolute; left: 50%; bottom: 90px; z-index: 61; display: flex; align-items: center; gap: 22px; padding: 14px 26px;
+    transform: translate(-50%, 24px) scale(.96); opacity: 0; pointer-events: none; transition: all .4s cubic-bezier(.2,.8,.2,1); }
+  #climate.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  #climate .t { font: 600 34px/1 system-ui, sans-serif; color: #fff; min-width: 64px; text-align: center; }
+  #climate .mid { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  #climate .fan { display: flex; gap: 3px; align-items: flex-end; height: 18px; }
+  #climate .fan i { width: 6px; border-radius: 2px; background: #3a1512; }
+  #climate .fan i.on { background: #ff1a12; box-shadow: 0 0 8px rgba(255, 26, 18, .7); }
+  #climate .tags { display: flex; gap: 6px; }
+  #climate .tags b { font: 700 11px/1 system-ui, sans-serif; letter-spacing: 1px; padding: 4px 7px; border-radius: 999px; color: #9a9aa2; border: 1px solid #2a2a2e; }
+  #climate .tags b.on { color: #fff; border-color: #ff1a12; background: rgba(255, 26, 18, .18); }
+  #maneuver, #lanes, #search, #searchBtn, #bottom, #blur { transition: opacity .45s cubic-bezier(.4,0,.2,1); }
+  body[data-studio="1"] #maneuver, body[data-studio="1"] #lanes, body[data-studio="1"] #search,
+  body[data-studio="1"] #searchBtn, body[data-studio="1"] #bottom, body[data-studio="1"] #blur { opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body data-view="follow" data-routing="0">
+<div id="sim">SIM</div>
+  <div id="map"></div>
+  <div id="blur"></div>
+  <div id="maneuver" class="card"><svg viewBox="0 0 24 24"><path d=""/></svg><div><div class="dist"></div><div class="street"></div></div></div>
+  <div id="lanes" class="card"></div>
+  <div id="search" class="card"><input id="q" placeholder="Waar wil je heen?" autocomplete="off" spellcheck="false"><ul id="results"></ul></div>
+  <div id="searchBtn" class="card"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 015.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1110 3zm0 2a5 5 0 100 10 5 5 0 000-10z"/></svg></div>
+  <div id="fade"></div>
+  <div id="emergency" class="card">🚨 <span></span></div>
+  <div id="bottom">
+    <div id="eta" class="card"></div>
+    <div id="overview" class="card pill">Overzicht</div>
+    <div id="stop" class="card pill">Stop</div>
+    <div id="recenter" class="card pill">Volg auto</div>
+  </div>
+  <div id="toast" class="card"></div>
+  <div id="climate" class="card"><div class="t" id="climL"></div><div class="mid"><div class="fan" id="climFan"></div><div class="tags" id="climTags"></div></div><div class="t" id="climR"></div></div>
+  <script src="drive.js"></script>
+</body>
+</html>

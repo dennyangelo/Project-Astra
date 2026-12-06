@@ -5,6 +5,19 @@
     <string name="status_off">Delen staat uit</string>
     <string name="status_waiting">Wachten op de auto</string>
     <string name="status_connected">Verbonden met %1$s</string>
+    <!-- Het kaartje van de verbinding in de meldingen (LinkService): het chipje zegt de
+         toestand in één woord, de tweede regel wat dat betekent, de twee knoppen wat je
+         eraan kunt doen. -->
+    <string name="link_chip_live">LIVE</string>
+    <string name="link_chip_waiting">WACHT</string>
+    <string name="link_chip_off">GEEN LINK</string>
+    <string name="link_detail_connected">De auto krijgt je berichten, oproepen en agenda.</string>
+    <string name="link_detail_waiting">Delen staat aan: de auto komt erin zodra hij er is.</string>
+    <string name="link_detail_unavailable">Er luistert niets: zet delen uit en weer aan.</string>
+    <string name="link_open">Openen</string>
+    <string name="link_stop">Stop met delen</string>
+    <string name="service_channel_detail">Zegt of de auto verbonden is. Geen geluid, geen trilling.</string>
+
     <string name="status_no_car">Nog geen auto gekoppeld</string>
     <string name="share_toggle">Delen met de auto</string>
     <string name="setup_title">Instellen</string>
@@ -285,4 +298,7 @@
     <string name="pair_type">Typ de code</string>
     <string name="pair_type_title">Typ de code van de auto</string>
     <string name="pair_type_hint">De code onder de QR op het scherm van de auto</string>
+    <string name="hotspot_channel">Hotspot voor de auto</string>
+    <string name="hotspot_title">Zet de hotspot aan voor de auto</string>
+    <string name="hotspot_text">De auto is via Bluetooth verbonden maar kan deze telefoon niet bereiken. Tik om de hotspot aan te zetten, dan komt de verbinding over wifi tot stand.</string>
 </resources>

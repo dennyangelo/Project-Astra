@@ -19,8 +19,8 @@
     <string name="phone_carrier_auto_detail">Prima il Bluetooth, l\'hotspot del telefono se il Bluetooth non trova nessuno</string>
     <string name="phone_carrier_bluetooth_detail">Nessun hotspot necessario, ma gli invii grandi come l\'immagine dell\'auto sono più lenti</string>
     <string name="phone_carrier_wifi_detail">Più veloce, ma l\'hotspot del telefono deve essere attivo</string>
-    <string name="phone_gps">Usa il GPS del telefono</string>
-    <string name="phone_gps_detail">Con il telefono collegato, il suo GPS sostituisce quello dell\'unità: più satelliti, posizione in pochi secondi</string>
+    <string name="phone_gps">GPS del telefono come riserva</string>
+    <string name="phone_gps_detail">Conta prima il GPS dell\'apparecchio. Finché non ha una posizione propria (un garage, un avvio a freddo), subentra quello del telefono: più satelliti, posizione in pochi secondi</string>
     <string name="phone_unit_notifs">Notifiche dell’unità</string>
     <string name="phone_unit_notifs_detail">Mostra le notifiche dell’unità stessa, come gli SMS della sua SIM, accanto a quelle del telefono</string>
     <string name="phone_gps_in_use">In uso: %1$d satelliti dal telefono</string>
@@ -88,4 +88,8 @@
     <string name="phone_keypad_delete">Cancella l\'ultima cifra</string>
     <string name="phone_unit_app">App telefono dell\'unità</string>
     <string name="phone_pair_typed">Niente fotocamera? Digita questo codice nell\'app</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Collega il telefono</string>
+    <string name="phone_connect_profile">Collega %1$s</string>
+    <string name="phone_connect_detail">Cerca %1$s via Bluetooth o sul suo hotspot</string>
 </resources>

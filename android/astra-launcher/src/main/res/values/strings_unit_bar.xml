@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unit_bar_fx_title">Unit bar &amp; visualizer</string>
+    <string name="unit_bar_fx_detail">The head unit\'s bottom bar becomes a music visualizer up to your volume. Changes show on the real bar right away.</string>
+    <string name="unit_bar_style_stock">Stock</string>
+    <string name="unit_bar_style_led">LED Pulse</string>
+    <string name="unit_bar_style_wave">Neon Wave</string>
+    <string name="unit_bar_style_mirror">Mirror</string>
+    <string name="unit_bar_style_plasma">Plasma Tube</string>
+    <string name="unit_bar_style_dots">Dot Matrix</string>
+    <string name="unit_bar_top_vis">Visualizer at the top</string>
+    <string name="unit_bar_top_vis_detail">A subtle strip in the status bar and quick settings, same style</string>
+    <string name="unit_bar_demo">Demo music</string>
+    <string name="unit_bar_demo_detail">Animates without music, to compare the styles</string>
+    <string name="unit_bar_motion">Fluid shade motion</string>
+    <string name="unit_bar_motion_detail">Quick settings stretch and light streak that follow your swipe</string>
+    <string name="unit_bar_immersive">Immersive bar (test)</string>
+    <string name="unit_bar_immersive_detail">Apps go full screen; the bar floats over them and slides away. Tap or swipe up the red pill to bring it back</string>
+    <string name="unit_bar_hide_after">Hide after %1$d s</string>
+</resources>

@@ -214,10 +214,21 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
     // DashboardUiState.kt. Read through local delegates of the same names.
     val ui = remember {
         DashboardUiState(
-            settingsTab = if (ScreenShape.settingsWanted()) SettingsTab.LOOK else null,
+            settingsTab = null,
             setupDone = SetupStore.isDone(context),
             setupPillOff = SetupStore.pillOff(context),
         )
+    }
+    LaunchedEffect(Unit) {
+        if (ScreenShape.settingsWanted()) {
+            runCatching {
+                context.startActivity(
+                    Intent(context, AllSettingsActivity::class.java)
+                        .putExtra(SettingsRequest.EXTRA, SettingsTab.LOOK.name)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
     }
     var showTemplates by ui::showTemplates
     var fillPage by ui::fillPage
@@ -723,7 +734,8 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
     // arrangement; then its display is closed and the app with it (EmbeddedApp).
     // One the arrangement on screen shows in a window instead (Maps docked
     // beside the pages) is let go, so that window can have it.
-    LaunchedEffect(appsPlaced, tabsMode, mapApp) {
+    val stageActive by MediaMapStage.active.collectAsState()
+    LaunchedEffect(appsPlaced, tabsMode, mapApp, stageActive) {
         // A look at the other arrangement, not a load: loading it marked its
         // kinds as the placed ones in the add sheet and swapped its unknown
         // tiles into this arrangement's next save.
@@ -734,6 +746,7 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
         val inside = EmbeddedApp.keptInside(insideHere, insideApps(other), windowsHere).toHashSet()
         // The app under Canvas runs as long as it is there.
         if (tabsMode) mapApp?.let { inside += it }
+        if (stageActive) inside += EmbeddedApp.YOUTUBE_PACKAGE
         EmbeddedApp.releaseUnless(inside)
     }
     var rootChecked by remember { mutableStateOf(false) }
@@ -1053,6 +1066,7 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
         FuelUsed.start(context)
         LpgTank.start(context)
         BarItems.setContext(context)
+        RailItems.setContext(context)
         Radios.start(context)
         MessageAlerts.start()
         CarNews.start(context)
@@ -1227,6 +1241,55 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
         showAllApps = false
         if (setupStep != null) closeSetup()
     }
+    // Refresh theme, bar, and layout settings whenever returning from AllSettingsActivity.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                themeMode = DashThemeStore.load(context)
+                appearance = DashThemeStore.loadAppearance(context)
+                effects = DashThemeStore.loadEffects(context)
+                motionWhileDriving = DashThemeStore.loadMotionWhileDriving(context)
+                barAutoHide = DashThemeStore.loadBarAutoHide(context)
+                barHideSeconds = DashThemeStore.loadBarHideSeconds(context)
+                railChoice = DashThemeStore.loadRail(context)
+                tabsChoice = DashThemeStore.loadTabs(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // Any Astra settings tab requested by another screen always opens in the new AllSettingsActivity.
+    val requestedTab by SettingsRequest.tab.collectAsState()
+    LaunchedEffect(requestedTab) {
+        val tab = requestedTab ?: return@LaunchedEffect
+        SettingsRequest.tab.value = null
+        whenParked {
+            runCatching {
+                context.startActivity(
+                    Intent(context, AllSettingsActivity::class.java)
+                        .putExtra(SettingsRequest.EXTRA, tab.name)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+    }
+    val homeAction by SettingsRequest.homeAction.collectAsState()
+    LaunchedEffect(homeAction) {
+        val act = homeAction ?: return@LaunchedEffect
+        SettingsRequest.homeAction.value = null
+        whenParked {
+            closeSheets()
+            when (act) {
+                HomeAction.TEMPLATES -> showTemplates = true
+                HomeAction.MOMENTS -> showMoments = true
+                HomeAction.SETUP_START -> setupStep = SetupStep.CAR
+                HomeAction.SETUP_ACCESS -> setupStep = SetupStep.ACCESS
+                HomeAction.OBD_PICK -> onPickDevice()
+                HomeAction.DEMO -> DemoMode.toggle(context)
+                HomeAction.ARRANGE_LAYOUT -> if (skinLayout(themeMode) != null) lookLayoutAsk = themeMode
+            }
+        }
+    }
     // The bar's "Finish setting up" pill: a tile on some page still lacks
     // what it needs, the setup has been seen, and the driver has not skipped it.
     // Looked at again when the OBD adapter changes (all the answer depends on), but only a change of the answer reaches the bar.
@@ -1325,7 +1388,11 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
             whenParked {
                 closeSheets()
                 editing = false
-                settingsTab = SettingsTab.OVERVIEW
+                runCatching {
+                    context.startActivity(
+                        Intent(context, AllSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
             }
         },
         onMoments = {

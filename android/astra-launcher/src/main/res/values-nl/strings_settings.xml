@@ -189,6 +189,7 @@
     <string name="bar_item_phone">Telefoon</string>
     <string name="bar_item_obd">OBD</string>
     <string name="bar_item_outside">Buiten</string>
+    <string name="bar_item_airco">Airco</string>
     <string name="bar_item_space">Ruimte</string>
     <string name="bar_item_stretch">Uitrekken</string>
     <string name="bar_look_labels">Labels</string>
@@ -245,6 +246,10 @@
     <string name="settings_side_rail_detail">De knoppen van de balk staan aan de bestuurderskant, langs het scherm</string>
     <string name="settings_tabs_nav">Tabbladen in plaats van vegen</string>
     <string name="settings_tabs_nav_detail">Dashboards tik je aan in de zijbalk; vereist de zijbalk. Gaat vanzelf aan als een kaart-app onder de dashboards staat.</string>
+    <string name="settings_rail_items">Knoppen in de zijbalk</string>
+    <string name="rail_items_hint">Tik op een knop om hem uit de zijbalk te halen of terug te zetten; de pijltjes bepalen de volgorde.</string>
+    <string name="rail_items_off">De zijbalk staat uit: zet hem hierboven aan om deze knoppen te gebruiken.</string>
+
     <string name="about_free_open_source">Astra is gratis te gebruiken.</string>
     <string name="about_updates_play">Updates komen van Google Play</string>
     <string name="settings_obd_source_label">OBD-gegevens van</string>

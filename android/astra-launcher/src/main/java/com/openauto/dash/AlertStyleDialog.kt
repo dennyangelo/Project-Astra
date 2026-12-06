@@ -16,8 +16,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -52,6 +55,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -107,7 +112,7 @@ internal enum class AlertGroup(@StringRes val title: Int, val lines: List<AlertL
     ROAD(
         R.string.alerts_group_road, listOf(
             AlertLine.Shown(AlertKind.ROAD),
-            AlertLine.Said(SpokenEvent.SPEED_CAMERAS), AlertLine.Said(SpokenEvent.SPEED_LIMIT), AlertLine.Said(SpokenEvent.WEATHER)
+            AlertLine.Said(SpokenEvent.SPEED_CAMERAS), AlertLine.Said(SpokenEvent.TRAFFIC), AlertLine.Said(SpokenEvent.SPEED_LIMIT), AlertLine.Said(SpokenEvent.WEATHER)
         )
     ),
     PHONE(R.string.settings_section_phone, listOf(AlertLine.Shown(AlertKind.CALL), AlertLine.Said(SpokenEvent.MESSAGES))),
@@ -148,6 +153,7 @@ internal fun AlertsGrid() {
     SettingsSection("3D Modal")
     var use3dDoors by remember { mutableStateOf(Modal3DHost.use3dDoors(context)) }
     var use3dBelt by remember { mutableStateOf(Modal3DHost.use3dBelt(context)) }
+    var use3dPdc by remember { mutableStateOf(Modal3DHost.use3dPdc(context)) }
     var tapDismiss by remember { mutableStateOf(Modal3DHost.tapToDismiss(context)) }
     var beltParked by remember { mutableStateOf(Modal3DHost.showBeltParked(context)) }
 
@@ -164,6 +170,12 @@ internal fun AlertsGrid() {
         use3dBelt
     ) { use3dBelt = it; Modal3DHost.setUse3dBelt(context, it) }
     SettingsToggle(
+        Icons.Filled.Sensors,
+        "3D PDC Radar & Rearcam",
+        "Toon 3D Opel Astra PDC-sensormodal op proximity radar & rearcam",
+        use3dPdc
+    ) { use3dPdc = it; Modal3DHost.setUse3dPdc(context, it) }
+    SettingsToggle(
         Icons.Filled.AutoAwesome,
         "Tikken om modal te sluiten",
         "Tik op de 3D modal om hem handmatig weg te klikken",
@@ -175,16 +187,104 @@ internal fun AlertsGrid() {
         "Toon gordelmelding meteen als de riem los is, niet pas bij rijden",
         beltParked
     ) { beltParked = it; Modal3DHost.setShowBeltParked(context, it) }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-        TextButton(onClick = { AlertPreview.show(context, AlertKind.DOORS) }) {
-            Text("Preview Deuren", color = DashColors.AccentInk)
+
+    Modal3DUniformDbSection(context)
+    var dFL by remember { mutableStateOf(true) }
+    var dFR by remember { mutableStateOf(true) }
+    var dRL by remember { mutableStateOf(false) }
+    var dRR by remember { mutableStateOf(false) }
+    var dTrunk by remember { mutableStateOf(false) }
+    var dHood by remember { mutableStateOf(false) }
+    var b0 by remember { mutableStateOf(true) }
+    var b1 by remember { mutableStateOf(false) }
+    var b2 by remember { mutableStateOf(false) }
+    var b3 by remember { mutableStateOf(false) }
+    var b4 by remember { mutableStateOf(false) }
+
+    val doorTestOpen by Modal3DHost.doorTestState.collectAsState()
+    val beltTestOpen by Modal3DHost.beltTestState.collectAsState()
+    val radarPreviewOpen by AlertPreview.radar.collectAsState()
+    val rearcamTestOpen by Modal3DHost.rearcamTestState.collectAsState()
+
+    val syncDoorTestIfOpen = {
+        if (Modal3DHost.doorTestState.value != null) {
+            Modal3DHost.startDoorTest(
+                McuReader.DoorState(frontLeft = dFL, frontRight = dFR, rearLeft = dRL, rearRight = dRR, tailgate = dTrunk, bonnet = dHood)
+            )
         }
-        TextButton(onClick = { AlertPreview.show(context, AlertKind.BELT) }) {
-            Text("Preview Gordel", color = DashColors.AccentInk)
+    }
+    val syncBeltTestIfOpen = {
+        if (Modal3DHost.beltTestState.value != null) {
+            Modal3DHost.startBeltTest(
+                intArrayOf(if (b0) 1 else 0, if (b1) 1 else 0, if (b2) 1 else 0, if (b3) 1 else 0, if (b4) 1 else 0)
+            )
         }
-        TextButton(onClick = { Modal3DHost.startBeltTest() }) {
-            Text("Test Gordel (Uit)", color = DashColors.AccentInk)
+    }
+
+    Spacer(Modifier.height(10.dp))
+    Text("Test open deur (sluit alleen bij tikken)", color = DashColors.TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        TestPickChip("Deur 1 (LV)", dFL) { dFL = !dFL; syncDoorTestIfOpen() }
+        TestPickChip("Deur 2 (RV)", dFR) { dFR = !dFR; syncDoorTestIfOpen() }
+        TestPickChip("Deur 3 (LA)", dRL) { dRL = !dRL; syncDoorTestIfOpen() }
+        TestPickChip("Deur 4 (RA)", dRR) { dRR = !dRR; syncDoorTestIfOpen() }
+        TestPickChip("Klep", dTrunk) { dTrunk = !dTrunk; syncDoorTestIfOpen() }
+        TestPickChip("Kap", dHood) { dHood = !dHood; syncDoorTestIfOpen() }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+        TextButton(onClick = {
+            val chosen = McuReader.DoorState(frontLeft = dFL, frontRight = dFR, rearLeft = dRL, rearRight = dRR, tailgate = dTrunk, bonnet = dHood)
+            val fallback = if (!chosen.anyOpen) McuReader.DoorState(frontLeft = true) else chosen
+            Modal3DHost.startDoorTest(fallback)
+        }) {
+            Text(if (doorTestOpen != null) "Update Deur-test" else "Test Open Deur", color = DashColors.AccentInk)
         }
+        if (doorTestOpen != null) {
+            TextButton(onClick = { Modal3DHost.stopDoorTest() }) { Text("Sluit Deur-test", color = DashColors.TextSecondary) }
+        }
+    }
+
+    Text("Test gordel (sluit alleen bij tikken)", color = DashColors.TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+        TestPickChip("1 Bestuurder", b0) { b0 = !b0; syncBeltTestIfOpen() }
+        TestPickChip("2 Bijrijder", b1) { b1 = !b1; syncBeltTestIfOpen() }
+        TestPickChip("3 Achter L", b2) { b2 = !b2; syncBeltTestIfOpen() }
+        TestPickChip("4 Achter M", b3) { b3 = !b3; syncBeltTestIfOpen() }
+        TestPickChip("5 Achter R", b4) { b4 = !b4; syncBeltTestIfOpen() }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+        TextButton(onClick = {
+            Modal3DHost.startBeltTest(intArrayOf(if (b0) 1 else 0, if (b1) 1 else 0, if (b2) 1 else 0, if (b3) 1 else 0, if (b4) 1 else 0))
+        }) {
+            Text(if (beltTestOpen != null) "Update Gordel-test" else "Test Gordel", color = DashColors.AccentInk)
+        }
+        TextButton(onClick = {
+            b0 = false; b1 = false; b2 = false; b3 = false; b4 = false
+            Modal3DHost.startBeltTest(intArrayOf(0, 0, 0, 0, 0))
+        }) { Text("Alles Vast (0)", color = DashColors.TextSecondary) }
+        if (beltTestOpen != null) {
+            TextButton(onClick = { Modal3DHost.stopBeltTest() }) { Text("Sluit Gordel-test", color = DashColors.TextSecondary) }
+        }
+    }
+
+    Text("Test Proximity Radar & Rearcam (sluit bij tikken)", color = DashColors.TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        TextButton(onClick = { AlertPreview.showRadar(CarBox.sampleRadar(), persistent = true) }) { Text("Radar Achter", color = DashColors.AccentInk) }
+        TextButton(onClick = { AlertPreview.showRadar(CarBox.sampleRadarFront(), persistent = true) }) { Text("Radar Voor", color = DashColors.AccentInk) }
+        TextButton(onClick = { AlertPreview.showRadar(CarBox.sampleRadarAll(), persistent = true) }) { Text("Rondom (V+A+Zij)", color = DashColors.AccentInk) }
+        if (radarPreviewOpen != null) {
+            TextButton(onClick = { AlertPreview.stop() }) { Text("Sluit Radar", color = DashColors.TextSecondary) }
+        }
+        TextButton(onClick = { Modal3DHost.startRearcamTest() }) { Text("3D Rearcam Guider", color = DashColors.AccentInk) }
+        if (rearcamTestOpen != null) {
+            TextButton(onClick = { Modal3DHost.stopRearcamTest() }) { Text("Sluit Guider", color = DashColors.TextSecondary) }
+        }
+        TextButton(onClick = { ReverseView.tryIt(ReverseLayout.BOTH, includeFront = true, persistent = true) }) { Text("Rearcam + Radar", color = DashColors.AccentInk) }
+        TextButton(onClick = { ReverseView.tryIt(ReverseLayout.CAMERA, includeFront = true, persistent = true) }) { Text("Alleen Camera", color = DashColors.AccentInk) }
+        TextButton(onClick = { ReverseView.tryIt(ReverseLayout.RADAR, includeFront = true, persistent = true) }) { Text("Halve Scherm Radar", color = DashColors.AccentInk) }
     }
 
     AlertGroup.entries.forEach { group ->
@@ -651,5 +751,147 @@ private fun StyleThumbnail(kind: AlertKind, style: AlertStyle, modifier: Modifie
             }
         }
         drawRoundRect(frame, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f), cornerRadius = r)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Modal3DUniformDbSection(context: Context) {
+    val dbStyle by Modal3DStyleDb.styleFlow(context).collectAsState()
+    val carColors = listOf(
+        "#0d1016" to "Zwart",
+        "#040406" to "Diepzwart",
+        "#373e4a" to "Antraciet",
+        "#8f111c" to "Rood",
+        "#9aa4b2" to "Zilver",
+        "#e5e9f0" to "Wit"
+    )
+    val glowColors = listOf(
+        Triple("#FF1428", "#FF8A94", "Rood"),
+        Triple("#FF9D00", "#FFF1B8", "Amber"),
+        Triple("#00E5FF", "#A5F3FC", "Cyaan"),
+        Triple("#FFFFFF", "#CBD5E1", "Wit"),
+        Triple("#10E868", "#B8FFD4", "Groen")
+    )
+    val scenes = listOf(
+        Triple("#000000", "#040507", "Puur Zwart"),
+        Triple("#06080c", "#0d1118", "Studio"),
+        Triple("#0b0d11", "#1b1f26", "Showroom"),
+        Triple("#050203", "#160507", "Astra Rood")
+    )
+    val angles = listOf("low" to "Horizon", "mid" to "Middel", "high" to "Hoog")
+    val dims = listOf(0.0f to "Geen (0%)", 0.30f to "Licht zwart (30%)", 0.50f to "Subtiel (50%)", 0.78f to "Donker (78%)")
+
+    Spacer(Modifier.height(10.dp))
+    SettingsSection("3D Modals DB (Uniform voor alle 3)")
+    Text(
+        "Kenteken, grootte en kleuren worden centraal bewaard voor Deur-, Gordel- én PDC-modals.",
+        color = DashColors.TextSecondary,
+        style = MaterialTheme.typography.bodySmall
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = dbStyle.plateText,
+        onValueChange = { txt ->
+            Modal3DStyleDb.update(context) { it.copy(plateText = txt.uppercase().take(10)) }
+        },
+        label = { Text("Custom Kenteken (alle 3D modellen)") },
+        singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = DashColors.Accent,
+            unfocusedBorderColor = DashColors.Line,
+            focusedTextColor = DashColors.TextPrimary,
+            unfocusedTextColor = DashColors.TextPrimary,
+            focusedLabelColor = DashColors.AccentInk,
+            unfocusedLabelColor = DashColors.TextSecondary
+        ),
+        modifier = Modifier.fillMaxWidth()
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+        listOf("MAXIMUS", "ASTRA-J", "OPEL-J").forEach { preset ->
+            TestPickChip(preset, dbStyle.plateText == preset) {
+                Modal3DStyleDb.update(context) { it.copy(plateText = preset) }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Text("Modal Grootte", color = DashColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        Modal3DSize.entries.forEach { sz ->
+            TestPickChip("${sz.label} (${sz.widthDp}dp)", dbStyle.size == sz) {
+                Modal3DStyleDb.update(context) { it.copy(size = sz) }
+            }
+        }
+    }
+
+    Text("Autokleur", color = DashColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        carColors.forEach { (hex, label) ->
+            TestPickChip(label, dbStyle.carColorHex.equals(hex, ignoreCase = true)) {
+                Modal3DStyleDb.update(context) { it.copy(carColorHex = hex) }
+            }
+        }
+    }
+
+    Text("Gloed / Accentkleur", color = DashColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        glowColors.forEach { (p, s, label) ->
+            TestPickChip(label, dbStyle.glowPrimaryHex.equals(p, ignoreCase = true)) {
+                Modal3DStyleDb.update(context) { it.copy(glowPrimaryHex = p, glowSecondaryHex = s) }
+            }
+        }
+    }
+
+    Text("Overlay over huidig scherm", color = DashColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        TestPickChip("Over huidig scherm", dbStyle.overlayOnScreen) {
+            Modal3DStyleDb.update(context) { it.copy(overlayOnScreen = !it.overlayOnScreen) }
+        }
+        dims.forEach { (alpha, label) ->
+            TestPickChip(label, kotlin.math.abs(dbStyle.backdropDimAlpha - alpha) < 0.05f) {
+                Modal3DStyleDb.update(context) { it.copy(backdropDimAlpha = alpha) }
+            }
+        }
+    }
+
+    Text("Studio & Achtergrond", color = DashColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        scenes.forEach { (bg, floor, label) ->
+            TestPickChip(label, dbStyle.bgColorHex.equals(bg, ignoreCase = true)) {
+                Modal3DStyleDb.update(context) { it.copy(bgColorHex = bg, floorColorHex = floor) }
+            }
+        }
+    }
+
+    Text("Camerahoek & Pills", color = DashColors.TextPrimary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        angles.forEach { (key, label) ->
+            TestPickChip(label, dbStyle.angle == key) {
+                Modal3DStyleDb.update(context) { it.copy(angle = key) }
+            }
+        }
+        TestPickChip("Pills onderaan", dbStyle.showPills) {
+            Modal3DStyleDb.update(context) { it.copy(showPills = !it.showPills) }
+        }
+    }
+}
+
+@Composable
+private fun TestPickChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) DashColors.Accent.copy(alpha = 0.25f) else DashColors.CardHi)
+            .border(1.dp, if (selected) DashColors.Accent else DashColors.Line, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            color = if (selected) Color.White else DashColors.TextSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
     }
 }

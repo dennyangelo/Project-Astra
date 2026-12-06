@@ -6,12 +6,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -214,12 +218,17 @@ enum class DashBarStyle { STANDARD, CLUSTER }
 /** The one amber: deep enough to read on a pale page by day, bright by night. */
 internal val AmberNight = Color(0xFFF2A33A)
 internal val AmberDay = Color(0xFFB86E0E)
+/** Astra's warning red: a shade warmer than its critical #FF1A12, so the two still tell apart. */
+internal val AstraWarm = Color(0xFFFF4D2E)
 
+// Astra red automotive: OLED black, Astra red #FF1A12 with a strong LED glow, a faint red rim on cards.
 private val AutoDarkPalette = DashPalette(
-    Background = Color(0xFF000000), Bar = Color(0xFF050507), Card = Color(0xFF0A0A0D), CardHi = Color(0xFF141418),
-    Accent = Color(0xFFFF0000), Secondary = Color(0xFFFF0000), Critical = Color(0xFFFF0000),
+    Background = Color(0xFF000000), Bar = Color(0xFF000000), Card = Color(0xFF050303), CardHi = Color(0xFF0C0605),
+    Accent = Color(0xFFFF1A12), Secondary = Color(0xFFFF1A12), Critical = Color(0xFFFF1A12),
     Good = Color(0xFF22C55E), Muted = Color(0xFF8A8A94), TextPrimary = Color(0xFFFFFFFF), TextSecondary = Color(0xFFA0A0AA),
-    Accent2 = Color(0xFFFF0000), Glow = 0.45f
+    Accent2 = Color(0xFFFF3A1E), Line = Color(0x26FF1A12), Glow = 0.9f,
+    // Astra keeps every colour in its red: "out of range" a warmer red than critical, no amber.
+    Tacho = AstraWarm, Warning = AstraWarm
 )
 private val AutoLightPalette = DashPalette(
     Background = Color(0xFFF1F3F4), Bar = Color.White, Card = Color.White, CardHi = Color(0xFFE3E6EA),
@@ -236,11 +245,12 @@ private val OriginalLightPalette = AutoLightPalette.copy(
     Accent2 = AutoLightPalette.Accent, Line = Color.Transparent, Glow = 0f, Original = true
 )
 private val AuroraPalette = DashPalette(
-    Background = Color(0xFF000000), Bar = Color(0xE6050507), Card = Color(0xE60A0A0D), CardHi = Color(0x24FF0000),
-    Accent = Color(0xFFFF0000), Secondary = Color(0xFFFF0000), Critical = Color(0xFFFF0000),
+    Background = Color(0xFF000000), Bar = Color(0xEE020203), Card = Color(0xEE040405), CardHi = Color(0x1EFF0000),
+    Accent = Color(0xFFFF1A12), Secondary = Color(0xFFFF1A12), Critical = Color(0xFFFF1A12),
     Good = Color(0xFF22C55E), Muted = Color(0xFF8A8A94), TextPrimary = Color(0xFFFFFFFF), TextSecondary = Color(0xFFA0A0AA),
-    Accent2 = Color(0xFFFF0000), Line = Color(0x33FF0000), Glass = true, Glow = 1f,
-    BackgroundStops = listOf(Color(0xFF0A0000), Color(0xFF000000), Color(0xFF050000))
+    Accent2 = Color(0xFFFF3A1E), Line = Color(0x26FF1A12), Glass = true, Glow = 1f,
+    BackgroundStops = listOf(Color(0xFF040000), Color(0xFF000000), Color(0xFF020000)),
+    Tacho = AstraWarm, Warning = AstraWarm
 )
 // Light glass: frosted white panels over a pale blue -> lilac wash.
 private val AuroraLightPalette = DashPalette(
@@ -806,31 +816,33 @@ object DashColors {
     fun Sync(mode: DashThemeMode, appearance: DashAppearance, effects: DashEffects = DashEffects.FULL) {
         val context = LocalContext.current
         remember { DashThemeStore.loadFont(context) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var started by remember(lifecycleOwner) {
+            mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        }
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, _ ->
+                started = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
         val target = paletteFor(mode, appearance.isLight())
-        if (effectsLevel != effects) effectsLevel = effects
         val fade = remember { Animatable(1f) }
-        var from by remember { mutableStateOf(target) }
-        var to by remember { mutableStateOf(target) }
-        // A new target keeps showing the old colours until its fade has started,
-        // so it never flashes in for the one frame before the effect runs.
-        var pending by remember { mutableStateOf(false) }
-        if (to != target) {
-            from = current
-            to = target
-            pending = true
-        }
-        LaunchedEffect(to) {
-            if (!pending) return@LaunchedEffect
+        LaunchedEffect(target, effects, started) {
+            if (!started) return@LaunchedEffect
+            if (effectsLevel != effects) effectsLevel = effects
+            val start = current
+            if (start == target) {
+                fade.snapTo(1f)
+                return@LaunchedEffect
+            }
             fade.snapTo(0f)
-            pending = false
-            fade.animateTo(1f, tween(FADE_MS))
+            fade.animateTo(1f, tween(FADE_MS)) {
+                current = blend(start, target, value)
+            }
+            current = target
         }
-        val shown = when {
-            pending -> from
-            fade.value >= 1f -> to
-            else -> blend(from, to, fade.value)
-        }
-        if (current != shown) current = shown
     }
 
     private const val FADE_MS = 400

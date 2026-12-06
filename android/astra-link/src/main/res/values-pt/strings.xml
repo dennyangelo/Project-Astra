@@ -286,4 +286,7 @@
     <string name="pair_type">Escrever o código</string>
     <string name="pair_type_title">Escreva o código do carro</string>
     <string name="pair_type_hint">O código sob o QR no ecrã do carro</string>
+    <string name="hotspot_channel">Hotspot para o carro</string>
+    <string name="hotspot_title">Ligar o hotspot para o carro</string>
+    <string name="hotspot_text">O carro está ligado por Bluetooth mas não alcança este telemóvel. Toque para ligar o hotspot e a ligação passa a ser por wifi.</string>
 </resources>

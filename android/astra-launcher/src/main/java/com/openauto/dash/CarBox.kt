@@ -103,7 +103,7 @@ object CarBox {
     private val bodyLive = SourceLiveness(
         BODY_SILENT_MS, scope, onBack = {}, onSilent = {
             synchronized(stated) { stated.clear() }
-            for (key in listOf(K.HEADLIGHTS, K.LIGHTS, K.INDICATORS, K.DRIVER_BELT, K.HANDBRAKE)) busPublisher.put(key, null)
+            for (key in listOf(K.HEADLIGHTS, K.LIGHTS, K.INDICATORS, K.DRIVER_BELT, K.HANDBRAKE, K.BRAKE)) busPublisher.put(key, null)
         }
     )
 
@@ -249,9 +249,32 @@ object CarBox {
         busPublisher.put(key, value, quality)
     }
 
+    @Volatile private var lastBrakeSpeedKmh = -1
+    @Volatile private var lastBrakeSampleAtMs = 0L
+    @Volatile private var inferredBrakeUntilMs = 0L
+    private val lastShareAuditByType = HashMap<Int, String>()
+
     /** What the body says, on the bus. */
     private fun publishBody(b: CarBody, range: Int?, fuelPct: Int?) {
-        busPublisher.put(K.VEHICLE_SPEED, speedProof.believe(b.speedKmh)?.let(SpeedCorrection::corrected)?.toDouble(), ttlMs = FRESH_MS)
+        val nowMs = SystemClock.elapsedRealtime()
+        val spd = speedProof.believe(b.speedKmh)
+        if (spd != null) {
+            val dtMs = nowMs - lastBrakeSampleAtMs
+            if (lastBrakeSpeedKmh >= 0 && dtMs in 100L..900L) {
+                val drop = lastBrakeSpeedKmh - spd
+                if (drop >= 2.5 && !b.handbrake) {
+                    inferredBrakeUntilMs = nowMs + 900L
+                } else if (spd > lastBrakeSpeedKmh + 1) {
+                    inferredBrakeUntilMs = 0L
+                }
+            }
+            if (lastBrakeSampleAtMs == 0L || dtMs >= 150L) {
+                lastBrakeSpeedKmh = spd
+                lastBrakeSampleAtMs = nowMs
+            }
+        }
+        putState(K.BRAKE, nowMs < inferredBrakeUntilMs, Quality.ESTIMATED)
+        busPublisher.put(K.VEHICLE_SPEED, spd?.let(SpeedCorrection::corrected)?.toDouble(), ttlMs = FRESH_MS)
         busPublisher.put(K.RPM, rpmProof.believe(b.rpm)?.toDouble(), ttlMs = FRESH_MS)
         // The lights count as on from the side lights up: the unit's own headlight signal is the illumination wire.
         // ESTIMATED: the firmware's headlight broadcast (UnitSignals, same rank) always wins while it has a word. As equals
@@ -309,7 +332,19 @@ object CarBox {
 
     private fun onShare(data: ByteArray?) {
         SignalSources.shared(data)
-        when (shareType(data)) {
+        val type = shareType(data)
+        if (data != null && type != null) {
+            val sig = data.take(12).joinToString(" ") { "%02X".format(it) }
+            val prev = synchronized(lastShareAuditByType) {
+                val p = lastShareAuditByType[type]
+                if (p != sig) lastShareAuditByType[type] = sig
+                p
+            }
+            if (prev != sig) {
+                Log.i(TAG, "SHARE type=$type len=${data.size} bytes=$sig")
+            }
+        }
+        when (type) {
             SHARE_BODY -> parseCarBody(data!!)?.let {
                 bodyLive.heard()
                 val range = it.range?.takeIf { r -> r in 1f..MAX_RANGE_KM }?.roundToInt()
@@ -344,6 +379,20 @@ object CarBox {
         rear = listOf(0, 5, 2, 6, 0, 0),
         left = List(4) { null },
         right = List(4) { null }
+    )
+
+    internal fun sampleRadarFront() = Radar(
+        front = listOf(0, 4, 1, 2, 5, 0),
+        rear = List(6) { null },
+        left = List(4) { null },
+        right = List(4) { null }
+    )
+
+    internal fun sampleRadarAll() = Radar(
+        front = listOf(6, 3, 1, 2, 4, 7),
+        rear = listOf(7, 4, 2, 1, 5, 8),
+        left = listOf(null, 4, 3, null),
+        right = listOf(null, 5, 2, null)
     )
 
     internal fun sampleClimate() = Climate(

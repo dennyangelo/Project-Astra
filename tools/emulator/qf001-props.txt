@@ -1,0 +1,110 @@
+# The QF001 K706's own properties, as the firmware sets them on the unit.
+#
+# Read off the unit itself (2026-12-06, `adb -s 192.168.2.25:5555 shell getprop`,
+# kept whole in 11_Unit_Snapshot/props.txt), so what the dashboard reads on the
+# emulator is what it reads in the car: which QF project this is, the panel it
+# is turned by, the MCU it talks to, the ignition, the car's Bluetooth name.
+#
+#     .\tools\emulator\unit.ps1 props
+#
+# `ro.*` is left out on purpose: init will not let a running system change it,
+# and the guest keeps its own identity there (see README.md, "What it
+# reproduces, and what it cannot"). A `persist.*` line survives a reboot; a
+# `sys.*` line is volatile, like on the unit, and `props` sets both again.
+# Refresh this file when the unit's firmware changes: the values come from
+# `getprop`, nothing here is invented.
+
+# --- which unit this is ------------------------------------------------------
+persist.sys.qf.project=haiwai_768x1024_180
+persist.sys.qf.product.name=gongban
+persist.sys.qf.prj_type=navi4
+persist.sys.qf.sitong.id=QF786210_qianfeng
+persist.sys.qf.sitong.type=auto
+persist.sys.qf.build.version=15
+persist.sys.qf.mcu.version=QF05.V02.13.20251124.004121
+persist.sys.qf.development=true
+
+# --- the panel (1024x768 turned 90 degrees; 160 dpi) -------------------------
+persist.sys.qf.lcd.width.height=1024x768
+persist.sys.qf.lcd_density=160
+persist.sys.qf.system_dpi=768 x 1024
+persist.sys.qf.need_rotate90=true
+persist.sys.qf.sf.hwrotation=270
+persist.sys.qf.auto.rotation=true
+persist.sys.qf.brightness=10
+persist.sys.qf.brightness.value=10
+
+# --- the bars the firmware draws itself --------------------------------------
+persist.sys.qf.launcher=com.astra.dash
+persist.sys.qf.show.navibar=true
+persist.sys.qf.bottombar=true
+persist.sys.qf.navibar.height=80
+persist.sys.qf.force.show.navibar=false
+persist.sys.qf.use_freeform=false
+sys.navigation_bar_height=54
+persist.sys.navigation_bar_height=54
+persist.sys.navi_bar_position=0
+persist.sys.navi_bar_width=0
+persist.sys.navi_boot=false
+persist.sys.navi_remix=true
+persist.sys.navi_remix_ratio=60
+persist.sys.navi_volume=9
+persist.sys.float_navi_bar=false
+
+# --- Bluetooth, radio, sound -------------------------------------------------
+persist.sys.qf.bt.local.name=Opel Astra J
+persist.sys.qf.bt.has_ext_music=false
+persist.sys.qf.bt_auto_connect=false
+persist.sys.qf.is.carplay.set=true
+persist.sys.qf.radio.ext=true
+persist.sys.qf.radio_band=1
+persist.sys.qf.rds_switch=true
+persist.sys.qf.arm.use.i2s=true
+persist.sys.qf.arm.default.volume=9
+persist.sys.qf.fiber_coax=true
+persist.sys.qf.set_volume=false
+persist.sys.qf.last_audio_src=com.android.fmradio.ext
+persist.sys.qf.last.src.accoff=nothing
+
+# --- the car around it -------------------------------------------------------
+persist.sys.qf.fan_control=true
+persist.sys.qf.dvr_usb=1
+persist.sys.qf.use_avm2=false
+persist.sys.qf.gnssprotect=true
+persist.sys.qf.txz.ace.enable=false
+persist.sys.qf.ytj.project=false
+persist.sys.qf.sp.project=false
+persist.sys.qf.sleep_time=3
+persist.sys.qf.use_sleep_mode=true
+persist.sys.qf.had.closed.acc=false
+persist.sys.qf.first_start=true
+
+# --- the touch panel and USB -------------------------------------------------
+persist.sys.qf.touch.newcalibrate=false
+persist.sys.qf.calibrate.needed=false
+persist.sys.qf.reset.tp=true
+persist.sys.qf.usb.net.enable=true
+persist.sys.qf.usb.debug=false
+
+# --- what the firmware publishes while it runs -------------------------------
+# A strong rule of the detector (UnitDetector.kt) and the ignition the pop-ups
+# and the sleep handling hang on.
+sys.qf.is.acc.on=true
+sys.qf.bt.is.open=true
+sys.qf.bt.is.connect=false
+sys.qf.interbt.a2dp.connect=false
+sys.qf.is.bt.on.when.accoff=true
+sys.qf.vehicle.headlight_state=true
+# 12.5 V, the way the MCU reports the battery (volts x 10).
+sys.qf.update_battery_power=125
+sys.qf.sound.channel=4
+sys.qf.statusbar.state=2
+sys.qf.audio.status=false
+sys.qf.keycode.notplaysound=0
+sys.qf.sample.media=true
+sys.qf.first.boot=true
+sys.qf.last_audio_src=nothing
+# Not set on the unit at the moment of reading (the radio was off); a scenario
+# can turn them on:  adb shell setprop sys.qf.radio.status true
+#sys.qf.radio.status=true
+#sys.qf.bt.music.state=1

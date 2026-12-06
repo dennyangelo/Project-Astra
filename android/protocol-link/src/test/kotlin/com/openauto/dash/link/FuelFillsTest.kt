@@ -27,16 +27,43 @@ class FuelFillsTest {
         assertEquals(sync, LinkCodec.decode(LinkCodec.encode(sync)))
         val notices = CarNotices(listOf(CarNotice("upkeep-OIL-SOON", CarNotice.UPKEEP, "Oil coming up", "In 800 km", 5)))
         assertEquals(notices, LinkCodec.decode(LinkCodec.encode(notices)))
-        listOf(PhoneAbilities(true, notifications = true), SendText("+33600000000", "On my way", 7), TextSent(7, true))
+        listOf(PhoneAbilities(true, notifications = true, mediaSeek = true), SendText("+33600000000", "On my way", 7), TextSent(7, true))
             .forEach { assertEquals(it, LinkCodec.decode(LinkCodec.encode(it))) }
     }
 
     @Test
+    fun anOlderCompanionSaysItCannotSeek() {
+        // A protocol 1 companion sends abilities without mediaSeek: the car hides its seek bar.
+        val old = LinkCodec.decode("""{"t":"abilities","sendsTexts":true}""".encodeToByteArray()) as PhoneAbilities
+        assertEquals(true, old.sendsTexts)
+        assertEquals(false, old.mediaSeek)
+    }
+
+    @Test
     fun whatThePhonePlaysRoundTripsWithItsCover() {
-        val playing = NowPlaying("Skål!", "Miracle of Sound", "Level 10", playing = true, durationMs = 201_000, artKey = 42, artJpeg = "/9j/4AAQ")
+        val playing = NowPlaying(
+            "Skål!", "Miracle of Sound", "Level 10", playing = true, durationMs = 201_000,
+            artKey = 42, artJpeg = "/9j/4AAQ", positionMs = 61_500
+        )
         assertEquals(playing, LinkCodec.decode(LinkCodec.encode(playing)))
         // An older head unit that has never heard of it skips it.
         assertEquals(NowPlaying(), LinkCodec.decode("""{"t":"now_playing"}""".encodeToByteArray()))
+        // A companion older than the position sends none: the unit reads zero.
+        val withoutPosition = LinkCodec.decode("""{"t":"now_playing","title":"Skål!","playing":true}""".encodeToByteArray()) as NowPlaying
+        assertEquals(0L, withoutPosition.positionMs)
+    }
+
+    @Test
+    fun aSeekFromTheTileReachesThePhoneWithItsPosition() {
+        // A drag on the unit's bar says where to go.
+        val jump = PhoneMediaKey(PhoneMediaKey.Key.SEEK_TO, 42_000)
+        assertEquals(jump, LinkCodec.decode(LinkCodec.encode(jump)))
+        // The 10 second buttons carry no position: the phone steps from where it is,
+        // so a message from an older unit (or to an older companion) stays as small.
+        val step = PhoneMediaKey(PhoneMediaKey.Key.SEEK_FORWARD)
+        assertEquals(step, LinkCodec.decode(LinkCodec.encode(step)))
+        assertEquals(false, LinkCodec.encode(step).decodeToString().contains("positionMs"))
+        assertEquals(10_000L, PhoneMediaKey.SEEK_STEP_MS)
     }
 
     @Test

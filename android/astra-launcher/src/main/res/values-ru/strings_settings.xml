@@ -246,6 +246,10 @@
     <string name="settings_side_rail_detail">Кнопки панели стоят со стороны водителя, сверху вниз</string>
     <string name="settings_tabs_nav">Вкладки вместо пролистывания</string>
     <string name="settings_tabs_nav_detail">Панели выбираются нажатием на боковой панели; нужна боковая панель. Включается сама, если под панелями карта.</string>
+    <string name="settings_rail_items">Кнопки боковой панели</string>
+    <string name="rail_items_hint">Нажмите на кнопку, чтобы убрать её с боковой панели или вернуть; стрелки задают порядок.</string>
+    <string name="rail_items_off">Боковая панель выключена: включите её выше, чтобы использовать эти кнопки.</string>
+
     <string name="about_free_open_source">Astra бесплатен.</string>
     <string name="about_updates_play">Обновления приходят из Google Play</string>
     <string name="settings_obd_source_label">Данные OBD из</string>

@@ -76,7 +76,9 @@ object ClimateOverlay {
             .stateIn(scope, SharingStarted.Eagerly, null)
 
     val style: StateFlow<AlertStyle?> =
-        combine(alert, AlertStyleStore.styles, UnitSignals.projectionOnScreen) { climate, styles, projected ->
+        combine(alert, AlertStyleStore.styles, UnitSignals.projectionOnScreen, AstraDrive.takesOverAlerts) { climate, styles, projected, inDrive ->
+            // Astra Drive on screen shows the change as a card of its own, over the map
+            if (inDrive) return@combine null
             // Over CarPlay / Android Auto: the pill, so the projection stays usable.
             climate?.let { if (projected) AlertStyle.PILL else styles.of(AlertKind.AC) }
         }

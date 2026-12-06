@@ -341,7 +341,7 @@ object AlertPreview {
 
     private const val SHOW_MS = 8_000L
 
-    fun show(context: Context, kind: AlertKind) {
+    fun show(context: Context, kind: AlertKind, persistent: Boolean = false) {
         stop()
         when (kind) {
             AlertKind.CALL -> PhoneCall(
@@ -372,9 +372,23 @@ object AlertPreview {
                 RoadAlertOverlay.sound(context, it, force = true)
             }
         }
-        job = scope.launch {
-            delay(SHOW_MS)
-            clear()
+        if (!persistent) {
+            job = scope.launch {
+                delay(SHOW_MS)
+                clear()
+            }
+        }
+    }
+
+    /** Opens a persistent radar/proximity sensor preview until tapped away. */
+    fun showRadar(sample: Radar, persistent: Boolean = true) {
+        stop()
+        radar.value = sample
+        if (!persistent) {
+            job = scope.launch {
+                delay(SHOW_MS)
+                clear()
+            }
         }
     }
 
@@ -425,6 +439,7 @@ internal class AlertWindow(
 ) {
     /** The shown window is the accessibility service's. */
     private var above = false
+    private var transparentBg = false
     private var wm: WindowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var view: ComposeView? = null
     private var owner: OverlayOwner? = null
@@ -434,10 +449,10 @@ internal class AlertWindow(
     private var ownY = 0
 
     /** Shows [content] in [style]'s window (a new one when the design changed); false when it can't be added. */
-    fun show(style: AlertStyle, content: @Composable () -> Unit): Boolean {
+    fun show(style: AlertStyle, transparentBackdrop: Boolean = false, content: @Composable () -> Unit): Boolean {
         // Without "display over other apps" (not granted, or a build that cannot grant it) the service's window is the only one there is.
         val host = if (aboveCamera() || !android.provider.Settings.canDrawOverlays(context)) SplitAccessibilityService.overlayHost() else null
-        if (view != null && this.style == style && above == (host != null)) {
+        if (view != null && this.style == style && above == (host != null) && transparentBg == transparentBackdrop) {
             visible?.targetState = true
             return true
         }
@@ -470,7 +485,12 @@ internal class AlertWindow(
                 AlertMotion(style, state, onGone = { v.post { if (view === v && visible?.targetState == false) removeNow() } }) {
                     val underBar = with(LocalDensity.current) { barTop.intValue.toDp() }
                     when (style) {
-                        AlertStyle.FULL -> Box(Modifier.fillMaxSize().background(Color.Black).padding(top = underBar)) { content() }
+                        AlertStyle.FULL -> Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(if (transparentBackdrop) Color.Transparent else Color.Black)
+                                .padding(top = underBar)
+                        ) { content() }
                         AlertStyle.PANEL -> Box(Modifier.fillMaxSize().padding(top = underBar)) { content() }
                         else -> content()
                     }
@@ -485,7 +505,7 @@ internal class AlertWindow(
             }
         }
         return runCatching { wm.addView(v, params(style, type).also { ownY = it.y }) }
-            .onSuccess { view = v; owner = o; this.style = style; visible = state; above = host != null; AlertStack.add(this) }
+            .onSuccess { view = v; owner = o; this.style = style; visible = state; above = host != null; transparentBg = transparentBackdrop; AlertStack.add(this) }
             .onFailure { Log.w(TAG, "could not add the $name window", it); o.destroy() }
             .isSuccess
     }
@@ -566,8 +586,9 @@ internal class AlertWindow(
         return WindowManager.LayoutParams(
             w, h,
             type,
-            // Touchable (the buttons), but never takes the keyboard or the back key; told of a tap beside it when asked.
+            // Touchable (the buttons), hardware-accelerated for WebGL, never takes keyboard/back key.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
                 (if (onOutsideTap != null) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0),
             PixelFormat.TRANSLUCENT
         ).apply {

@@ -20,8 +20,8 @@
     <string name="phone_carrier_auto_detail">Pirmiausia Bluetooth, telefono prieigos taškas, jei per Bluetooth nieko nerasta</string>
     <string name="phone_carrier_bluetooth_detail">Prieigos taško nereikia, bet dideli siuntimai, pvz., automobilio vaizdas, lėtesni</string>
     <string name="phone_carrier_wifi_detail">Greičiau, bet telefono prieigos taškas turi būti įjungtas</string>
-    <string name="phone_gps">Naudoti telefono GPS</string>
-    <string name="phone_gps_detail">Kai telefonas susietas, jo GPS pakeičia šio įrenginio GPS: daugiau palydovų, padėtis per kelias sekundes</string>
+    <string name="phone_gps">Telefono GPS kaip atsarginis</string>
+    <string name="phone_gps_detail">Pirmiausia imamas paties įrenginio GPS. Kol jis neturi savo padėties (garažas, šaltas startas), įjungiamas telefono: daugiau palydovų, padėtis per kelias sekundes</string>
     <string name="phone_unit_notifs">Įrenginio pranešimai</string>
     <string name="phone_unit_notifs_detail">Rodyti paties įrenginio pranešimus, pvz., SMS į jo SIM, šalia telefono pranešimų</string>
     <string name="phone_gps_in_use">Naudojama, palydovų iš telefono: %1$d</string>
@@ -91,4 +91,8 @@
     <string name="phone_keypad_delete">Ištrinti paskutinį skaitmenį</string>
     <string name="phone_unit_app">Įrenginio telefono programa</string>
     <string name="phone_pair_typed">Nėra kameros? Įveskite šį kodą programoje</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Prijungti telefoną</string>
+    <string name="phone_connect_profile">Prijungti %1$s</string>
+    <string name="phone_connect_detail">Ieško %1$s per Bluetooth arba jo hotspots</string>
 </resources>

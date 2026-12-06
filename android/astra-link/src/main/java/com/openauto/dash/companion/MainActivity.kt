@@ -153,7 +153,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The companion's only screen. Before a car is paired, only the pairing:
- * scanning the code the launcher shows (or opening its dashwheel://pair
+ * scanning the code the launcher shows (or opening its astra://pair
  * link), then confirming. Then four tabs: Home, which follows the moment
  * (the car linked: Road watch, typing, help; parked: where it is, the last
  * drive), Drives, Road watch and Tools; Settings (the link, what the car is
@@ -263,7 +263,12 @@ private fun CompanionScreen(resumes: Int, offer: PairingOffer?, onScanned: (Stri
     val drives by DriveJournal.drives.collectAsState()
     val fills by FuelJournal.fills.collectAsState()
     val news by CarNewsStore.notices.collectAsState()
-    var enabled by remember { mutableStateOf(PairedUnits.isEnabled(context)) }
+    val carBattery by LinkServer.battery.collectAsState()
+    val batteryFineMode by LinkServer.batteryFineMode.collectAsState()
+    val batteryTestMode by LinkServer.batteryTestMode.collectAsState()
+    // Read again on every resume: sharing can be switched off from the card in the shade too,
+    // and the switch here would otherwise still show what it was when the app was opened.
+    var enabled by remember(resumes) { mutableStateOf(PairedUnits.isEnabled(context)) }
     var removing by remember { mutableStateOf<PairedUnit?>(null) }
     val scan = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let(onScanned) }
     val scanPrompt = stringResource(R.string.pair_hint)
@@ -436,8 +441,22 @@ private fun CompanionScreen(resumes: Int, offer: PairingOffer?, onScanned: (Stri
                     } else {
                         if (setup.missing > 0) item { SetupNudge(setup.missing, onOpen = { settings = true }) }
                         if (news.isNotEmpty()) item { CarNewsCard(news) }
+                        if (connected || carBattery.volts != null || batteryTestMode != BatteryTestMode.LIVE) {
+                            item {
+                                CarBatteryCard(
+                                    estimate = carBattery,
+                                    fineMode = batteryFineMode,
+                                    testMode = batteryTestMode,
+                                    onToggleFine = { LinkServer.setBatteryFineEstimation(it) },
+                                    onSelectTestMode = { LinkServer.setBatteryTestMode(it) }
+                                )
+                            }
+                        }
                         if (connected) {
                             // In the car: what is used on the way.
+                            // The car's remote first: volume and player in reach at once, like a cast remote.
+                            item { RemoteCard() }
+                            item { RemoteModalsCard() }
                             item { RoadWatchStartCard() }
                             item { KeyboardCard(typed, onField = { typed = it }, connected = connected) }
                             item { Panel { ToolRow(Icons.Filled.Mouse, stringResource(R.string.touchpad_title), stringResource(R.string.touchpad_detail)) { touchpad = true } } }
@@ -530,6 +549,7 @@ private fun CompanionScreen(resumes: Int, offer: PairingOffer?, onScanned: (Stri
                     enabled = true
                     PairedUnits.setEnabled(context, true)
                     LinkService.sync(context)
+                    LinkServer.switchForPairing(offer.id)
                     onOfferDone()
                 }) { Text(stringResource(R.string.confirm_allow)) }
             },
@@ -1431,9 +1451,56 @@ private fun CarSyncPanel() {
     var wazeSync by remember { mutableStateOf(CarSyncPrefs.wazeSync(ctx)) }
     var autoKb by remember { mutableStateOf(CarSyncPrefs.autoKeyboard(ctx)) }
     var callsSync by remember { mutableStateOf(CarSyncPrefs.callsSync(ctx)) }
+    var autoTrafficBg by remember { mutableStateOf(CarSyncPrefs.autoTrafficBg(ctx)) }
+    val trafficStatus by TrafficRelay.status.collectAsState()
+    val headlessStatus by HeadlessTrafficEngine.status.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(Unit) { TrafficRelay.statusSnapshot(ctx) }
 
     Panel {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            SyncToggleRow(
+                "Headless Flits & Verkeersdata",
+                "Alleen stille achtergrond-data (OSM/NDW + Flitsmeister/Waze meldingen) zonder extra schermen; slimme 30-90s polling",
+                autoTrafficBg
+            ) {
+                autoTrafficBg = it
+                CarSyncPrefs.setAutoTrafficBg(ctx, it)
+                if (it) HeadlessTrafficEngine.start(ctx) else HeadlessTrafficEngine.stop()
+                TrafficRelay.publishStatus(ctx, force = true)
+            }
+            TrafficAppStatusBar(
+                status = trafficStatus,
+                headlessStatus = headlessStatus,
+                onSilentSync = {
+                    autoTrafficBg = true
+                    CarSyncPrefs.setAutoTrafficBg(ctx, true)
+                    HeadlessTrafficEngine.refreshNow(ctx)
+                    TrafficRelay.publishStatus(ctx, force = true)
+                },
+                onStartApps = { TrafficRelay.ensureBackgroundApps(ctx, onlyMissing = false) }
+            )
+            if (!trafficStatus.accessibilityOn) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .background(Color(0xFF1F1606), RoundedCornerShape(10.dp))
+                        .clickable {
+                            runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Schakel Toegankelijkheid (Astra Link) in voor auto-start bij vergrendeld scherm",
+                        color = CompanionColors.Amber,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(color = CompanionColors.Line)
             SyncToggleRow("YouTube Cast Sync", "Open phone YouTube videos in headunit YouTube app", ytCast) {
                 ytCast = it; CarSyncPrefs.setYoutubeCast(ctx, it)
             }
@@ -1454,6 +1521,67 @@ private fun CarSyncPanel() {
                 callsSync = it; CarSyncPrefs.setCallsSync(ctx, it)
             }
         }
+    }
+}
+
+@Composable
+private fun TrafficAppStatusBar(
+    status: com.openauto.dash.link.TrafficStatus,
+    headlessStatus: HeadlessTrafficEngine.HeadlessStatus,
+    onSilentSync: () -> Unit,
+    onStartApps: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TrafficBadge("Waze", status.wazeInstalled, status.wazeActive)
+        TrafficBadge("Flitsmeister", status.flitsmeisterInstalled, status.flitsmeisterActive)
+        TrafficBadge(
+            if (headlessStatus.activeItems > 0) "Feed (${headlessStatus.activeItems})" else "Feed",
+            true,
+            headlessStatus.running
+        )
+        Spacer(Modifier.weight(1f))
+        androidx.compose.material3.TextButton(
+            onClick = onSilentSync,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Text("Data Sync", color = Color(0xFF34A853), style = MaterialTheme.typography.labelMedium)
+        }
+        if (status.wazeInstalled || status.flitsmeisterInstalled) {
+            androidx.compose.material3.TextButton(
+                onClick = onStartApps,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text("Open UI", color = CompanionColors.Muted, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrafficBadge(name: String, installed: Boolean, active: Boolean) {
+    val dot = when {
+        active -> Color(0xFF34A853)
+        installed -> Color(0xFFFBBC04)
+        else -> Color(0xFF6E737D)
+    }
+    val stateLabel = when {
+        active -> "Actief"
+        installed -> "Klaar"
+        else -> "Uit"
+    }
+    Row(
+        modifier = Modifier
+            .background(Color(0xFF141414), RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(Modifier.size(8.dp).background(dot, CircleShape))
+        Text("$name · $stateLabel", color = CompanionColors.Text, style = MaterialTheme.typography.labelSmall)
     }
 }
 

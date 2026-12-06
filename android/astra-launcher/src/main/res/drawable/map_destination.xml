@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Where the route goes: an Astra red pin with a white house in it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp" android:height="52dp"
+    android:viewportWidth="40" android:viewportHeight="52">
+    <path android:fillColor="#66000000"
+        android:pathData="M20,52C24,52 27,51 27,50C27,49 24,48 20,48C16,48 13,49 13,50C13,51 16,52 20,52Z" />
+    <path android:fillColor="#FFFF1A12" android:strokeColor="#FFFFFFFF" android:strokeWidth="1.6"
+        android:pathData="M20,1.5C30.2,1.5 38,9.2 38,19.2C38,31.5 20,49 20,49C20,49 2,31.5 2,19.2C2,9.2 9.8,1.5 20,1.5Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M20,9.5L30,17.8L27.6,17.8L27.6,27.5L22.6,27.5L22.6,21.5L17.4,21.5L17.4,27.5L12.4,27.5L12.4,17.8L10,17.8Z" />
+</vector>

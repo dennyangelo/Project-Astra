@@ -245,6 +245,10 @@
     <string name="settings_side_rail_detail">Os botões da barra ficam do lado do condutor, ao longo do ecrã</string>
     <string name="settings_tabs_nav">Separadores em vez de deslizar</string>
     <string name="settings_tabs_nav_detail">Os painéis tocam-se na barra lateral; precisa da barra. Ativa-se sozinho quando uma app de mapas está sob os painéis.</string>
+    <string name="settings_rail_items">Botões da barra lateral</string>
+    <string name="rail_items_hint">Toque num botão para o retirar da barra lateral ou repô-lo; as setas definem a ordem.</string>
+    <string name="rail_items_off">A barra lateral está desligada: ligue-a acima para usar estes botões.</string>
+
     <string name="about_free_open_source">O Astra é gratuito.</string>
     <string name="about_updates_play">As atualizações vêm do Google Play</string>
     <string name="settings_obd_source_label">Dados OBD de</string>

@@ -287,4 +287,7 @@
     <string name="pair_type">Kodu yazın</string>
     <string name="pair_type_title">Arabanın kodunu yazın</string>
     <string name="pair_type_hint">Araba ekranındaki QR\'ın altındaki kod</string>
+    <string name="hotspot_channel">Araç için hotspot</string>
+    <string name="hotspot_title">Araç için hotspotu aç</string>
+    <string name="hotspot_text">Araç Bluetooth ile bağlı ama bu telefona ulaşamıyor. Hotspotu açmak için dokunun, bağlantı Wi-Fi üzerinden kurulur.</string>
 </resources>

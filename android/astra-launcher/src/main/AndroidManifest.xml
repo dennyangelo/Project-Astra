@@ -26,6 +26,8 @@
 
     <!-- Asking the AI mechanic a question out loud (Fault codes detail sheet) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Astra Drive: the music's bass from the output mix (Visualizer on session 0) -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- Internet for Maps and Media Streaming -->
     <uses-permission android:name="android.permission.GET_ACCOUNTS" />
@@ -185,6 +187,74 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
 
+        </activity>
+
+        <!-- Astra's tiles in the unit's quick settings (AstraQsTiles.kt). -->
+        <service
+            android:name=".AstraSettingsTile"
+            android:exported="true"
+            android:label="Astra Settings"
+            android:icon="@drawable/ic_qs_astra_settings"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".BarAutoHideTile"
+            android:exported="true"
+            android:label="Bar auto-hide"
+            android:icon="@drawable/ic_qs_bar_hide"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".VisualizerStyleTile"
+            android:exported="true"
+            android:label="Visualizer"
+            android:icon="@drawable/ic_qs_visualizer"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- "Settings": every setting of Astra, the head unit and the car in one app
+             of its own (AllSettingsActivity), with its own icon and task. -->
+        <activity
+            android:name=".AllSettingsActivity"
+            android:exported="true"
+            android:label="Settings"
+            android:icon="@mipmap/ic_settings_app"
+            android:roundIcon="@mipmap/ic_settings_app"
+            android:taskAffinity="com.astra.dash.settings"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.OpenAutoDash.SettingsApp"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Standalone CAN-bus Live Tester app icon ("CAN Test") for step-by-step
+             hardware signal diagnostics (blinkers, lights, brake, steering, AC, doors). -->
+        <activity
+            android:name=".CanDiagnosticActivity"
+            android:exported="true"
+            android:label="CAN Test"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:taskAffinity="com.astra.dash.cantest"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.OpenAutoDash.SettingsApp"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
         </activity>
 
         <!-- The same dashboard as a home screen Android may never make a floating

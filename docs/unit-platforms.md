@@ -28,7 +28,14 @@ Wheel keys as broadcasts: Nowadays (`com.nwd.action.ACTION_KEY_VALUE`, byte `ext
 
 ## Trying another family on the emulator
 
-`tools/fakeunit/` holds a debug app that stands in for the FYT firmware on the emulator (it is installed as `com.syu.ms` and speaks the real binder protocol, empty replies included), plays a scripted car and relays other firmwares' broadcasts, and scripts that make the emulator look like each family. Debug builds also honour `persist.dashwheel.family` (the family) and `persist.dashwheel.fytkeys` (take the FYT keys). See its README.
+`tools/emulator/` writes an AVD that is the unit itself (Android 10 / API 29, 768 × 1024
+at 160 dpi, the K706's own build properties) and runs the whole loop: boot, build,
+install, launch, logs, screenshots. `tools/fakeunit/` holds a debug app that stands in
+for the FYT firmware on that emulator (it is installed as `com.syu.ms` and speaks the
+real binder protocol, empty replies included), plays a scripted car and relays other
+firmwares' broadcasts, and scripts that make the emulator look like each family. Debug
+builds also honour `persist.dashwheel.family` (the family) and `persist.dashwheel.fytkeys`
+(take the FYT keys). See both READMEs.
 
 ## Sources
 

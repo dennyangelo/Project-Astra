@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remote_volume">Volume auto %1$d / %2$d</string>
+    <string name="remote_volume_unknown">Afstandsbediening auto</string>
+    <string name="remote_muted">Volume auto gedempt</string>
+    <string name="remote_vol_down">Zachter</string>
+    <string name="remote_vol_up">Harder</string>
+    <string name="remote_prev">Vorige</string>
+    <string name="remote_play">Afspelen of pauzeren</string>
+    <string name="remote_pause">Pauzeren</string>
+    <string name="remote_seek_back">10s terug</string>
+    <string name="remote_seek_forward">10s vooruit</string>
+    <string name="remote_next">Volgende</string>
+    <string name="remote_mute">Dempen</string>
+    <string name="remote_home">Home</string>
+    <string name="remote_map">Kaart</string>
+    <string name="remote_casting_youtube">YouTube op Astra</string>
+    <string name="remote_casting_ytmusic">YT Music op Astra</string>
+    <string name="remote_now_playing">Speelt op Astra</string>
+    <string name="youtube_sent_to_car">Geopend in YouTube op de auto</string>
+</resources>

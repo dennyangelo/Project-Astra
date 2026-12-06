@@ -43,6 +43,9 @@ internal object WazeScreen {
         val state = fromScreen(pieces, height, context.getString(R.string.info_nav_continue))
         log(pieces, state)
         NavDirections.publishScreen(state)
+        // Its report popups ("Politie gemeld", "Speed camera 300 m"): one piece, or a title and the line under it.
+        val texts = pieces.filter { !it.described }.map { it.text }
+        TrafficReports.fromScreen(context, PACKAGE, texts + texts.zipWithNext { a, b -> "$a $b" })
         // No turn: maybe its route preview, which names the destination ("Votre position", then the place).
         if (state == null) MapsScreen.destinationOf(pieces, height)?.let(MapsScreen::noticed)
     }

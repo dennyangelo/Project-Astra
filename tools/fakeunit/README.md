@@ -10,7 +10,11 @@ Debug only; it is never a release asset and never installed on a real unit.
 
 ## Scripts
 
-Run from the repository root with the HeadUnit_K706 AVD (API 29, 1280x720) up and a debug Dashwheel installed:
+Run from the repository root with the emulator up (`.\tools\emulator\unit.ps1`, which
+opens the 768x1024 / 160 dpi / API 29 unit profile — see `tools/emulator/README.md`) and a
+debug Astra installed. Every script also takes `-Serial`; on its own it picks the
+emulator, so a real unit on adb over Wi-Fi at the same time is never touched. The same
+four are reachable as `.\tools\emulator\unit.ps1 scenario fyt|qf|mtc|plain`:
 
 | Script | What it does |
 |---|---|

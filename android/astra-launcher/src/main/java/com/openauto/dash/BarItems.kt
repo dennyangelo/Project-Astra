@@ -3,6 +3,7 @@ package com.openauto.dash
 import com.openauto.dash.vehicle.rememberGauge
 import com.openauto.dash.vehicle.rememberGaugeInt
 import com.openauto.dash.vehicle.K
+import com.openauto.dash.vehicle.Vehicle
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
@@ -35,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
@@ -125,6 +127,8 @@ enum class BarItem(@StringRes val label: Int, val icon: ImageVector, val spacer:
     OBD(R.string.bar_item_obd, Icons.Filled.Cable),
     /** The car's outside temperature sensor, else the weather's. */
     OUTSIDE(R.string.bar_item_outside, Icons.Filled.DeviceThermostat),
+    /** The car's Airco / climate temp & fan readout. */
+    AIRCO(R.string.bar_item_airco, Icons.Filled.AcUnit),
     /** A fixed gap, about an icon wide. */
     SPACE(R.string.bar_item_space, Icons.Filled.SpaceBar, spacer = true),
     /**
@@ -417,9 +421,35 @@ private fun BarReadout(item: BarItem, m: TopBarModel) {
         BarItem.PHONE -> PhonePill()
         BarItem.OBD -> ObdDot(m.obdConnection, m.onConnectObd, m.onObd)
         BarItem.OUTSIDE -> ValueReadout(item, rememberOutsideTempC()?.let { units.tempTight(it) } ?: "–")
+        BarItem.AIRCO -> {
+            val clim by Vehicle.bus.value(K.CLIMATE).collectAsState(null)
+            val txt = formatClimateBarText(clim, rememberOutsideTempC(), units) ?: "–"
+            ValueReadout(item, txt)
+        }
         // Empty room, drawn by BarReadouts itself.
         BarItem.SPACE, BarItem.STRETCH -> Unit
     }
+}
+
+internal fun formatClimateBarText(clim: Climate?, outsideC: Double?, units: UnitSystem): String? {
+    if (clim != null) {
+        if (!clim.power) return "UIT"
+        val l = when (val t = clim.left) {
+            ClimateTemp.Low -> "LO"
+            ClimateTemp.High -> "HI"
+            ClimateTemp.None -> null
+            is ClimateTemp.Degrees -> units.tempTight(t.value.toDouble())
+        }
+        val r = if (clim.dual) when (val t = clim.right) {
+            ClimateTemp.Low -> "LO"
+            ClimateTemp.High -> "HI"
+            ClimateTemp.None -> null
+            is ClimateTemp.Degrees -> units.tempTight(t.value.toDouble())
+        } else null
+        val temps = if (l != null && r != null && l != r) "$l/$r" else (l ?: r)
+        if (temps != null) return if (clim.fan > 0) "$temps · F${clim.fan}" else temps
+    }
+    return outsideC?.let { units.tempTight(it) }
 }
 
 /** A reading in words with its caption under it, or its icon in front on the minimal bar. */
@@ -641,11 +671,21 @@ internal fun BarItemsSetting() {
                 Icon(Icons.Filled.Add, contentDescription = null, tint = DashColors.Muted, modifier = Modifier.padding(end = 14.dp).size(22.dp))
             }
             if (on) {
-                IconButton(onClick = { BarItems.set(list.moved(i, -1)) }, enabled = i > 0) {
-                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.bar_items_left), tint = DashColors.TextSecondary)
+                // An arrow at either end takes the tap and does nothing: left disabled, its
+                // tap fell through to the row and took that readout out of the bar instead.
+                val up = i > 0
+                val down = i < list.size - 1
+                IconButton(onClick = { if (up) BarItems.set(list.moved(i, -1)) }) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.bar_items_left),
+                        tint = if (up) DashColors.TextSecondary else DashColors.Muted
+                    )
                 }
-                IconButton(onClick = { BarItems.set(list.moved(i, 1)) }, enabled = i < list.size - 1) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.bar_items_right), tint = DashColors.TextSecondary)
+                IconButton(onClick = { if (down) BarItems.set(list.moved(i, 1)) }) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.bar_items_right),
+                        tint = if (down) DashColors.TextSecondary else DashColors.Muted
+                    )
                 }
             }
         }

@@ -22,6 +22,8 @@ enum class SpokenEvent(val key: String, val default: Boolean) {
     SPEED_LIMIT("speed_limit", false),
     /** A fixed camera ahead ([SpeedCameras]); off until asked, not allowed everywhere. */
     SPEED_CAMERAS("speed_cameras", false),
+    /** A camera, the police or a hazard Flitsmeister or Waze reports, on the phone or the unit ([TrafficReports]). */
+    TRAFFIC("traffic", true),
     /** Orange and red weather warnings where the car is and goes ([WeatherAlerts]). */
     WEATHER("weather", true),
     /** Who a phone message is from ([AlertVoice], [MessageAlerts]). */

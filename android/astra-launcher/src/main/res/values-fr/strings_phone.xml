@@ -19,8 +19,8 @@
     <string name="phone_carrier_auto_detail">Bluetooth d\'abord, le partage de connexion si le Bluetooth ne trouve personne</string>
     <string name="phone_carrier_bluetooth_detail">Pas besoin de partage de connexion, mais les gros envois comme l\'image de la voiture sont plus lents</string>
     <string name="phone_carrier_wifi_detail">Plus rapide, mais le partage de connexion du téléphone doit être activé</string>
-    <string name="phone_gps">Utiliser le GPS du téléphone</string>
-    <string name="phone_gps_detail">Quand le téléphone est relié, son GPS remplace celui de l\'unité : plus de satellites, une position en quelques secondes</string>
+    <string name="phone_gps">GPS du téléphone en secours</string>
+    <string name="phone_gps_detail">Le GPS de l\'appareil passe en premier. Tant qu\'il n\'a pas de position à lui (un garage, un démarrage à froid), celui du téléphone prend le relais : plus de satellites, une position en quelques secondes</string>
     <string name="phone_unit_notifs">Notifications de l’unité</string>
     <string name="phone_unit_notifs_detail">Afficher les notifications de l’unité elle-même, comme les SMS de sa carte SIM, à côté de celles du téléphone</string>
     <string name="phone_gps_in_use">Utilisé : %1$d satellites du téléphone</string>
@@ -88,4 +88,8 @@
     <string name="phone_keypad_delete">Effacer le dernier chiffre</string>
     <string name="phone_unit_app">Appli téléphone de l\'autoradio</string>
     <string name="phone_pair_typed">Pas de caméra ? Tapez ce code dans l\'appli</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Connecter le téléphone</string>
+    <string name="phone_connect_profile">Connecter %1$s</string>
+    <string name="phone_connect_detail">Cherche %1$s en Bluetooth ou sur son point d’accès</string>
 </resources>

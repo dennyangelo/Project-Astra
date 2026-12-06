@@ -246,6 +246,10 @@
     <string name="settings_side_rail_detail">Juostos mygtukai stovi vairuotojo pusėje, ekrano aukščiu</string>
     <string name="settings_tabs_nav">Skirtukai vietoj braukimo</string>
     <string name="settings_tabs_nav_detail">Skydeliai liečiami šoninėje juostoje; reikia šoninės juostos. Įsijungia pats, kai po skydeliais yra žemėlapio programa.</string>
+    <string name="settings_rail_items">Šoninės juostos mygtukai</string>
+    <string name="rail_items_hint">Palieskite mygtuką, kad jį pašalintumėte iš šoninės juostos arba grąžintumėte; rodyklės nustato tvarką.</string>
+    <string name="rail_items_off">Šoninė juosta išjungta: įjunkite ją viršuje, kad galėtumėte naudoti šiuos mygtukus.</string>
+
     <string name="about_free_open_source">Astra yra nemokamas.</string>
     <string name="about_updates_play">Atnaujinimai gaunami iš Google Play</string>
     <string name="settings_obd_source_label">OBD rodmenys iš</string>

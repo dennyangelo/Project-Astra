@@ -246,6 +246,10 @@
     <string name="settings_side_rail_detail">A sáv gombjai a vezető oldalán, a képernyő mentén lefelé állnak</string>
     <string name="settings_tabs_nav">Fülek húzás helyett</string>
     <string name="settings_tabs_nav_detail">A műszerfalakat az oldalsávban kell koppintani; ehhez oldalsáv kell. Magától megjelenik, ha térképalkalmazás van a műszerfalak alatt.</string>
+    <string name="settings_rail_items">Oldalsáv gombjai</string>
+    <string name="rail_items_hint">Koppints egy gombra, hogy kivegyed az oldalsávból vagy visszategyed; a nyilak állítják a sorrendet.</string>
+    <string name="rail_items_off">Az oldalsáv ki van kapcsolva: kapcsold be fent, hogy használd ezeket a gombokat.</string>
+
     <string name="about_free_open_source">A Astra ingyenesen használható.</string>
     <string name="about_updates_play">A frissítések a Google Playről érkeznek</string>
     <string name="settings_obd_source_label">OBD-adatok forrása</string>

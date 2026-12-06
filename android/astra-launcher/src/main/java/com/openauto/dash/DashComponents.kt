@@ -142,7 +142,7 @@ internal fun GlassRoundButton(
             .pressScale(interaction)
             .clip(CircleShape)
             .background(fill)
-            .border(1.dp, DashColors.Line, CircleShape)
+            .then(if (DashColors.Line.alpha > 0f) Modifier.border(1.dp, DashColors.Line, CircleShape) else Modifier)
             .clickable(interactionSource = interaction, indication = LocalIndication.current) { tap(); onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -169,10 +169,14 @@ internal fun GradientRoundButton(
             .pressScale(interaction)
             .drawBehind {
                 if (glow > 0f) {
-                    val r = this.size.minDimension * 0.85f
+                    val r = this.size.minDimension * 0.95f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.45f * glow), Color.Transparent),
+                            listOf(
+                                AstraBrandConfig.AccentRedHot.copy(alpha = 0.62f * glow),
+                                accent.copy(alpha = 0.28f * glow),
+                                Color.Transparent
+                            ),
                             center = center, radius = r
                         ),
                         radius = r
@@ -181,7 +185,6 @@ internal fun GradientRoundButton(
             }
             .clip(CircleShape)
             .background(DashColors.AccentBrush)
-            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
             .clickable(interactionSource = interaction, indication = LocalIndication.current) { tap(); onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -231,7 +234,7 @@ internal fun SolidCard(modifier: Modifier = Modifier, content: @Composable () ->
         modifier = modifier,
         color = DashColors.Card.copy(alpha = 1f),
         shape = DashShape.Large,
-        border = BorderStroke(1.dp, DashColors.Line),
+        border = if (DashColors.Line.alpha > 0f) BorderStroke(1.dp, DashColors.Line) else null,
         content = content
     )
 }
@@ -266,7 +269,7 @@ internal fun glassPanel(shape: RoundedCornerShape): Modifier {
                 )
             )
         )
-        .border(1.dp, line, shape)
+        .then(if (line.alpha > 0f) Modifier.border(1.dp, line, shape) else Modifier)
         // The highlight's gradient is built once per size, not on every draw.
         .drawWithCache {
             val inset = size.width * 0.18f

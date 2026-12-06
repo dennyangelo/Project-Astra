@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- No package filter: Flitsmeister's package name differs per country and edition.
+     The service itself only looks at Waze and the camera apps (TrafficText.isSource). -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeViewTextChanged|typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagDefault"
     android:canRetrieveWindowContent="true"
-    android:notificationTimeout="300"
-    android:packageNames="com.waze" />
+    android:notificationTimeout="300" />

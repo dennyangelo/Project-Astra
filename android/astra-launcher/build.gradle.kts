@@ -68,7 +68,27 @@ android {
         }
     }
 
+    // The ABIs a debug APK carries, when one is asked for:
+    //   ./gradlew :app:assembleGithubDebug -PastraAbis=arm64-v8a
+    // build_launcher.ps1 passes the unit's own ABI. Debug otherwise carries the
+    // four ABIs MapLibre and Filament ship (x86 for emulators), 188 MB instead
+    // of ~60 MB, and every install pushes all of it over Wi-Fi to the unit.
+    // Release sets its own filter further down and is not affected.
+    val debugAbis = providers.gradleProperty("astraAbis").orNull
+        ?.split(',', ' ')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+
     buildTypes {
+        if (debugAbis != null) {
+            named("debug") {
+                ndk {
+                    abiFilters += debugAbis
+                }
+            }
+        }
+
         release {
             // R8 + resource shrinking: the APK ships over the in-app updater to a
             // head unit, so size matters. Keep rules live in proguard-rules.pro.

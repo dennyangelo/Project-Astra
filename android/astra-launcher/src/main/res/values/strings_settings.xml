@@ -191,6 +191,7 @@
     <string name="bar_item_phone">Phone</string>
     <string name="bar_item_obd">OBD</string>
     <string name="bar_item_outside">Outside</string>
+    <string name="bar_item_airco">Climate</string>
     <string name="bar_item_space">Space</string>
     <string name="bar_item_stretch">Stretch</string>
     <string name="bar_look_labels">Labels</string>
@@ -248,6 +249,9 @@
     <string name="settings_side_rail_detail">The bar\'s buttons stand at the driver\'s side, down the screen</string>
     <string name="settings_tabs_nav">Tabs instead of swiping</string>
     <string name="settings_tabs_nav_detail">Dashboards are tapped in the rail; needs the rail. Shows by itself when a map app is under the dashboards.</string>
+    <string name="settings_rail_items">Rail buttons</string>
+    <string name="rail_items_hint">Tap a button to take it out of the rail or put it back; the arrows set the order.</string>
+    <string name="rail_items_off">The side rail is off: turn it on above to use these buttons.</string>
     <string name="about_free_open_source">Astra is free to use.</string>
     <string name="about_updates_play">Updates come from Google Play</string>
     <string name="settings_obd_source_label">OBD readings from</string>

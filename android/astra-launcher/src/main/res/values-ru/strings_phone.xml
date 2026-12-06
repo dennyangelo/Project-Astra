@@ -20,8 +20,8 @@
     <string name="phone_carrier_auto_detail">Сначала Bluetooth, точка доступа телефона, если по Bluetooth никого нет</string>
     <string name="phone_carrier_bluetooth_detail">Точка доступа не нужна, но большие передачи, например изображение машины, идут медленнее</string>
     <string name="phone_carrier_wifi_detail">Быстрее, но точка доступа телефона должна быть включена</string>
-    <string name="phone_gps">GPS телефона</string>
-    <string name="phone_gps_detail">Когда телефон подключён, его GPS заменяет GPS магнитолы: больше спутников, местоположение за секунды</string>
+    <string name="phone_gps">GPS телефона как запасной</string>
+    <string name="phone_gps_detail">Сначала используется собственный GPS устройства. Пока у него нет своей позиции (гараж, холодный старт), подключается GPS телефона: больше спутников, местоположение за секунды</string>
     <string name="phone_unit_notifs">Уведомления магнитолы</string>
     <string name="phone_unit_notifs_detail">Показывать собственные уведомления магнитолы, например SMS на её SIM, рядом с уведомлениями телефона</string>
     <string name="phone_gps_in_use">Спутников с телефона: %1$d</string>
@@ -91,4 +91,8 @@
     <string name="phone_keypad_delete">Удалить последнюю цифру</string>
     <string name="phone_unit_app">Приложение телефона устройства</string>
     <string name="phone_pair_typed">Нет камеры? Введите этот код в приложении</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Подключить телефон</string>
+    <string name="phone_connect_profile">Подключить %1$s</string>
+    <string name="phone_connect_detail">Ищет %1$s по Bluetooth или на его точке доступа</string>
 </resources>

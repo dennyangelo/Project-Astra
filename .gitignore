@@ -43,3 +43,10 @@ captures/
 
 # detect.py fetches the vehicle model itself, checked against its fingerprint.
 tools/roadwatch-replay/efficientdet_*.tflite
+
+# Screenshots taken with tools/emulator/unit.ps1 shot
+tools/emulator/shots/
+
+# JVM crash / replay logs
+hs_err_pid*.log
+replay_pid*.log

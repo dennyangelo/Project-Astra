@@ -30,4 +30,19 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
+    <!-- The Settings app (AllSettingsActivity): black window, its own open/close motion. -->
+    <style name="Theme.OpenAutoDash.SettingsApp">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowAnimationStyle">@style/SettingsAppAnimation</item>
+    </style>
+    <style name="SettingsAppAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/settings_app_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/settings_app_hold</item>
+        <item name="android:activityCloseEnterAnimation">@anim/settings_app_enter_back</item>
+        <item name="android:activityCloseExitAnimation">@anim/settings_app_exit</item>
+        <item name="android:taskOpenEnterAnimation">@anim/settings_app_enter</item>
+        <item name="android:taskOpenExitAnimation">@anim/settings_app_hold</item>
+        <item name="android:taskCloseEnterAnimation">@anim/settings_app_enter_back</item>
+        <item name="android:taskCloseExitAnimation">@anim/settings_app_exit</item>
+    </style>
 </resources>

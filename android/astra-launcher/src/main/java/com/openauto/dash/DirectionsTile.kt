@@ -229,7 +229,7 @@ internal fun DirectionsCard(
                                             maxLines = 1,
                                             style = TextStyle(
                                                 brush = if (glow > 0f) Brush.verticalGradient(
-                                                    listOf(DashColors.Bright, lerp(DashColors.Bright, accent, 0.45f))
+                                                    listOf(DashColors.Bright, DashColors.Bright)
                                                 ) else null,
                                                 shadow = if (glow > 0f) Shadow(accent.copy(alpha = 0.8f * glow), blurRadius = 30f) else null
                                             )

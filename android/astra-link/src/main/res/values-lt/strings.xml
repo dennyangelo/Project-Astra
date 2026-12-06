@@ -289,4 +289,7 @@
     <string name="pair_type">Įvesti kodą</string>
     <string name="pair_type_title">Įveskite automobilio kodą</string>
     <string name="pair_type_hint">Kodas po QR automobilio ekrane</string>
+    <string name="hotspot_channel">Hotspotas automobiliui</string>
+    <string name="hotspot_title">Įjunkite hotspotą automobiliui</string>
+    <string name="hotspot_text">Automobilis prijungtas per „Bluetooth“, bet nepasiekia šio telefono. Bakstelėkite, kad įjungtumėte hotspotą – ryšys atsiras per „Wi-Fi“.</string>
 </resources>

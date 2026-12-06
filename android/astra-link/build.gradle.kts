@@ -50,7 +50,24 @@ android {
         }
     }
 
+    // Debug carries only the ABIs asked for (-PastraAbis=arm64-v8a, as
+    // build_link.ps1 does): LiteRT and the camera stack bring the four ABIs
+    // otherwise. Without the property nothing changes.
+    val debugAbis = providers.gradleProperty("astraAbis").orNull
+        ?.split(',', ' ')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+
     buildTypes {
+        if (debugAbis != null) {
+            named("debug") {
+                ndk {
+                    abiFilters += debugAbis
+                }
+            }
+        }
+
         release {
             isMinifyEnabled = true
             isShrinkResources = true

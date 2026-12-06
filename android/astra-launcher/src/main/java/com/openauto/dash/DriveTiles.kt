@@ -178,8 +178,9 @@ internal fun HeroNumber(text: String, size: Int, modifier: Modifier = Modifier, 
         letterSpacing = (-0.06).em,
         maxLines = 1,
         style = TextStyle(
-            brush = if (lit) Brush.verticalGradient(listOf(DashColors.Bright, lerp(DashColors.Bright, accent, 0.45f))) else null,
-            shadow = if (lit) Shadow(accent.copy(alpha = 0.8f * glow), blurRadius = size * 0.6f) else null
+            // pure white numerals in a red LED glow: a white-to-red blend read as pink
+            brush = if (lit) Brush.verticalGradient(listOf(DashColors.Bright, DashColors.Bright)) else null,
+            shadow = if (lit) Shadow(accent.copy(alpha = (0.95f * glow).coerceAtMost(1f)), blurRadius = size * 0.45f) else null
         )
     )
 }

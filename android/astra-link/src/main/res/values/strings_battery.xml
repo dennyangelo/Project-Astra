@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_card_title">Car battery</string>
+    <string name="battery_voltage_unknown">-- V</string>
+    <string name="battery_mode_charging">Engine running · charging</string>
+    <string name="battery_mode_idle">Idle / ACC active</string>
+    <string name="battery_mode_heavy">ACC + lights/climate load</string>
+    <string name="battery_mode_parked">Parked · sleep standby</string>
+    <string name="battery_mode_cached">Last known · %1$s</string>
+    <string name="battery_runtime_charging">Alternator active — battery charging</string>
+    <string name="battery_runtime_unknown">Connect to car for live estimate</string>
+    <string name="battery_runtime_safe">~%1$s safe starting reserve left</string>
+    <string name="battery_runtime_low_start">Low crank reserve (~%1$s to 11.8 V) — start engine</string>
+    <string name="battery_runtime_critical">Critical voltage — start engine now</string>
+    <string name="battery_dur_days">%1$dd</string>
+    <string name="battery_dur_hours_mins">%1$dh %2$dm</string>
+    <string name="battery_dur_mins">%1$dm</string>
+</resources>

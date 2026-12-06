@@ -57,58 +57,19 @@ object CarSyncConfig {
     fun callsOverUnit(context: Context): Boolean = prefs(context).getBoolean(KEY_CALLS_UNIT, true)
     fun setCallsOverUnit(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_CALLS_UNIT, on).apply()
 
-    fun activeProfileLabel(context: Context): String {
-        val name = runCatching {
-            Settings.Global.getString(context.contentResolver, "qf_active_profile_name")
-        }.getOrNull()
-        return name?.takeIf { it.isNotBlank() } ?: "Any paired phone"
-    }
+    fun activeProfileLabel(context: Context): String = activeProfile(context) ?: "Any paired phone"
+
+    /** The phone the driver chose under "Choose profile" (the default one), or null when none is chosen. */
+    fun activeProfile(context: Context): String? = PhoneProfiles.activeProfile(context)
 
     /**
      * Registers a phone connected via Astra / Car Connect into the shared
-     * "Choose profile" whitelist (`qf_known_profiles`) so it immediately appears
-     * in Quick Settings -> Choose profile.
+     * "Choose profile" list (`qf_known_profiles`), one entry per phone, the
+     * newest: the Quick Settings tile, the unit's own profile screen and Astra
+     * all read that one list ([PhoneProfiles]).
      */
-    fun registerLinkedPhone(context: Context, deviceName: String, ipAddress: String = "") {
-        val cleanName = deviceName.trim().ifBlank { "Phone" }
-        val cleanIp = ipAddress.trimStart('/')
-        runCatching {
-            val cr = context.contentResolver
-            val raw = Settings.Global.getString(cr, "qf_known_profiles") ?: "[]"
-            val arr = org.json.JSONArray(raw)
-            var foundIdx = -1
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                if (obj.optString("name").equals(cleanName, ignoreCase = true) ||
-                    (cleanIp.isNotBlank() && obj.optString("lastIp") == cleanIp)
-                ) {
-                    foundIdx = i
-                    break
-                }
-            }
-            val entry = org.json.JSONObject().apply {
-                put("id", "astra_${cleanName.lowercase().replace(Regex("[^a-z0-9]"), "_")}")
-                put("name", cleanName)
-                put("btMac", if (foundIdx >= 0) arr.getJSONObject(foundIdx).optString("btMac", "") else "")
-                put("lastIp", cleanIp.ifBlank { if (foundIdx >= 0) arr.getJSONObject(foundIdx).optString("lastIp", "") else "" })
-            }
-            if (foundIdx >= 0) arr.put(foundIdx, entry) else arr.put(entry)
-            Settings.Global.putString(cr, "qf_known_profiles", arr.toString())
-            Settings.Global.putInt(cr, "qf_profile_connected", 1)
-
-            val pairing = Settings.Global.getString(cr, "qf_pairing_mode") == "1"
-            val active = Settings.Global.getString(cr, "qf_active_profile_name").orEmpty()
-            if (pairing || active.isBlank()) {
-                Settings.Global.putString(cr, "qf_active_profile_name", cleanName)
-                Settings.Global.putString(cr, "qf_active_profile_ip", cleanIp)
-                Settings.Global.putString(cr, "qf_pairing_mode", "0")
-                syncYouTubeAccountForProfile(context, cleanName)
-            } else {
-                syncYouTubeAccountForProfile(context, active)
-            }
-            context.sendBroadcast(Intent("com.qf.systemui.REFRESH_PROFILE_TILE"))
-        }
-    }
+    fun registerLinkedPhone(context: Context, deviceName: String, ipAddress: String = "") =
+        PhoneProfiles.register(context, deviceName, ipAddress)
 
     fun googleAccountsOnUnit(context: Context): List<String> {
         val fromMgr = runCatching {
@@ -118,8 +79,7 @@ object CarSyncConfig {
     }
 
     fun googleAccountForProfile(context: Context, profileName: String): String {
-        val key = "yt_google_acct_${profileName.trim().lowercase()}"
-        val saved = prefs(context).getString(key, "").orEmpty().trim()
+        val saved = savedGoogleAccountForProfile(context, profileName)
         if (saved.isNotBlank()) return saved
         val firstWord = profileName.trim().split(' ', '_', '-').firstOrNull()?.lowercase().orEmpty()
         if (firstWord.length >= 3) {
@@ -129,10 +89,16 @@ object CarSyncConfig {
         return ""
     }
 
+    /** The account the driver bound to a profile, as bound; empty when none was - a guess is not one. */
+    fun savedGoogleAccountForProfile(context: Context, profileName: String): String =
+        prefs(context).getString("yt_google_acct_${profileName.trim().lowercase()}", "").orEmpty().trim()
+
     fun setGoogleAccountForProfile(context: Context, profileName: String, email: String) {
         val key = "yt_google_acct_${profileName.trim().lowercase()}"
+        // Unbinding forgets what was synced, so binding the same account again syncs it again.
+        if (email.isBlank()) lastSwitchedAccount = ""
         prefs(context).edit().putString(key, email.trim()).apply()
-        syncYouTubeAccountForProfile(context, profileName)
+        if (email.isNotBlank()) syncYouTubeAccountForProfile(context, profileName)
     }
 
     fun startProfileObserver(context: Context) {
@@ -190,16 +156,29 @@ object CarSyncConfig {
     fun handleOpenMedia(context: Context, msg: OpenMedia) {
         val app = msg.app.lowercase()
         if (app.startsWith("control_")) {
-            val code = when (app) {
-                "control_pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
-                "control_play" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY
-                "control_next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
-                "control_prev" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                else -> return
+            val media = CarMediaController.shared(context)
+            val targetPkg = when (msg.url.lowercase()) {
+                "ytmusic" -> YTM_PKG
+                "youtube" -> YT_PKG
+                else -> null
             }
-            val am = context.getSystemService(android.media.AudioManager::class.java) ?: return
-            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
-            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+            val handled = media.controlPackage(targetPkg, app, msg.positionMs)
+            if (!handled && app != "control_seek") {
+                val code = when (app) {
+                    "control_pause" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+                    "control_play" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+                    "control_next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+                    "control_prev" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    else -> return
+                }
+                val am = context.getSystemService(android.media.AudioManager::class.java) ?: return
+                am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+                am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+            }
+            syncScope.launch {
+                delay(200L)
+                withContext(Dispatchers.Main) { UnitRemote.status(context) }
+            }
             return
         }
         val isYoutube = app == "youtube"
@@ -217,11 +196,27 @@ object CarSyncConfig {
         lastMediaAt = now
 
         val targetPkg = if (isYtMusic) YTM_PKG else YT_PKG
+        // This very video is on the screen already, in the app this unit opened with it: opening
+        // it again would restart it, buffer it again and take seconds. Put that player where the
+        // phone is instead, and start it when it was paused: the cast then feels like one player.
+        val media = CarMediaController.shared(context)
+        if (castAlreadyShown(media.shownPackage(), media.mediaState.value.title, targetPkg, msg.title)) {
+            media.controlPackage(targetPkg, "control_play", msg.positionMs)
+            syncScope.launch {
+                delay(250L)
+                withContext(Dispatchers.Main) { UnitRemote.status(context) }
+            }
+            return
+        }
         val finalUrl = if (msg.url.isNotBlank() && msg.positionMs >= 3_000L && !msg.url.contains("t=")) {
             val sep = if (msg.url.contains("?")) "&" else "?"
-            "${msg.url}${sep}t=${msg.positionMs / 1000L}s"
+            "${msg.url}${sep}t=${msg.positionMs / 1000L}"
         } else {
             msg.url
+        }
+        if (isYoutube && MediaMapStage.youtubeTheaterEnabled(context)) {
+            MediaMapStage.openYouTube(context, url = finalUrl, query = query, title = msg.title)
+            return
         }
         val launchIntent = if (finalUrl.isNotBlank()) {
             Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)).apply {
@@ -245,10 +240,25 @@ object CarSyncConfig {
         val launched = runCatching { context.startActivity(launchIntent); true }.getOrDefault(false)
         if (launched) {
             syncScope.launch {
-                delay(1400L)
-                val am = context.getSystemService(android.media.AudioManager::class.java) ?: return@launch
-                am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
-                am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                var synced = false
+                repeat(10) {
+                    delay(500L)
+                    withContext(Dispatchers.Main) {
+                        val posNow = media.positionMsFor(targetPkg)
+                        if (msg.positionMs >= 3_000L && kotlin.math.abs(posNow - msg.positionMs) > CAST_SYNC_MS) {
+                            media.controlPackage(targetPkg, "control_seek", msg.positionMs)
+                        }
+                        if (media.controlPackage(targetPkg, "control_play")) {
+                            synced = true
+                        }
+                    }
+                    if (synced && it >= 2) return@launch
+                }
+                if (!synced) {
+                    val am = context.getSystemService(android.media.AudioManager::class.java) ?: return@launch
+                    am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                    am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                }
             }
         }
         if (!launched && query.isNotBlank()) {
@@ -324,3 +334,14 @@ object CarSyncConfig {
         }
     }
 }
+
+/** How far a cast's own player may drift from the phone's position before it is put right. */
+internal const val CAST_SYNC_MS = 4_000L
+
+/**
+ * Whether the player the media tile shows already plays the video the phone is at: the cast
+ * is up, and [CarSyncConfig.handleOpenMedia] may leave the app alone instead of opening the
+ * video again (which restarts it, buffers it again and takes seconds).
+ */
+internal fun castAlreadyShown(shownPackage: String?, shownTitle: String?, targetPkg: String, title: String): Boolean =
+    shownPackage == targetPkg && title.isNotBlank() && shownTitle?.trim().equals(title.trim(), ignoreCase = true)

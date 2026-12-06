@@ -7,7 +7,9 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.openauto.dash.link.Destination
+import com.openauto.dash.link.OpenMedia
 import com.openauto.dash.link.TypeText
+import com.openauto.dash.link.YouTubeLinks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -40,6 +42,19 @@ class SendToCarActivity : ComponentActivity() {
         // A shared dashboard's code goes to the car's share sheet, not to its keyboard.
         if (DashCodes.send(text)) {
             done(getString(R.string.dash_share_sent))
+            return
+        }
+        YouTubeLinks.parse(text)?.let { yt ->
+            val title = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty().ifBlank { "YouTube" }
+            LinkServer.send(
+                OpenMedia(
+                    app = if (yt.isYtMusic) "ytmusic" else "youtube",
+                    title = title,
+                    url = yt.url,
+                    positionMs = yt.startMs
+                )
+            )
+            done(getString(R.string.youtube_sent_to_car))
             return
         }
         when (val place = SharedPlaces.parse(text, intent.getStringExtra(Intent.EXTRA_SUBJECT))) {

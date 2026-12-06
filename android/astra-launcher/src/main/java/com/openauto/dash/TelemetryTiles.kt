@@ -722,7 +722,7 @@ internal fun AnalogGauge(
         val lit = glow > 0f && !dimmed
         // Hero numerals fade from white into the accent, like the mockup.
         val numeralBrush: Brush? = if (hero && lit) {
-            Brush.verticalGradient(listOf(DashColors.Bright, lerp(DashColors.Bright, accent, 0.45f)))
+            Brush.verticalGradient(listOf(DashColors.Bright, DashColors.Bright))
         } else null
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

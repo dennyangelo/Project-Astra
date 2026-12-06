@@ -286,4 +286,7 @@
     <string name="pair_type">Escribir el código</string>
     <string name="pair_type_title">Escribe el código del coche</string>
     <string name="pair_type_hint">El código bajo el QR en la pantalla del coche</string>
+    <string name="hotspot_channel">Punto de acceso para el coche</string>
+    <string name="hotspot_title">Activa el punto de acceso para el coche</string>
+    <string name="hotspot_text">El coche está conectado por Bluetooth pero no llega a este teléfono. Toca para activar el punto de acceso y la conexión llegará por wifi.</string>
 </resources>

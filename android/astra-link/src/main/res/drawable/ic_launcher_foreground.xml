@@ -11,7 +11,7 @@
         android:fillColor="#FF020203" />
     <path
         android:pathData="M54,30 L74,73 L64.5,73 L54,48 L43.5,73 L34,73 Z"
-        android:fillColor="#FFFF0000" />
+        android:fillColor="#FFFF1A12" />
     <path
         android:pathData="M43,60 L65,60 L62,65.5 L46,65.5 Z"
         android:fillColor="#FFFFFFFF" />

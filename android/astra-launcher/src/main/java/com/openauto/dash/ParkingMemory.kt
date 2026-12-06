@@ -195,23 +195,26 @@ internal object ObstacleMemory {
     fun snapshot(): List<Seen> = points.toList()
 
     /**
-     * A sensor level as a distance: the car app's levels run 1 (closest)
-     * to 10, about 30 cm to 1.5 m on the C4 Picasso. Rough until the
-     * sensors are measured in the car.
+     * Calibrated sensor distance in metres for Opel Astra J Sports Tourer PDC levels 1 (closest) .. 10:
+     * levels 1..3 map inside Red <= 0.62 m (0.25..0.63 m), 4..6 inside Orange (0.82..1.20 m),
+     * 7..10 out to ~1.96 m matching [signalDetectionSystem.ts] & [rearCamTrajectorySystem.ts].
      */
-    fun metres(level: Int): Float = 0.3f + (level - 1) * 0.13f
+    fun metres(level: Int): Float = 0.25f + (level - 1) * 0.19f
 
-    /** Where each sensor sits on the car and where it looks, for [levels] left to right. */
+    /** Where each sensor sits along the Astra J's conformal bumper curve (bumperHalfW = 0.89 m). */
     fun sensors(levels: List<Int?>, rear: Boolean): List<Triple<Offset, Offset, Int?>> {
         val present = levels.indices.filter { levels[it] != null }
         val n = present.size
         val bumperY = if (rear) -CarShape.REAR_OVERHANG else CarShape.LENGTH - CarShape.REAR_OVERHANG
+        val bumperHalfW = 0.89f
         return present.mapIndexed { k, i ->
             val t = if (n == 1) 0.5f else k / (n - 1f)
-            val x = (t - 0.5f) * CarShape.WIDTH * 0.9f
-            // The corners curve back towards the car.
-            val y = bumperY + (if (rear) 1f else -1f) * 0.12f * abs(2f * t - 1f)
-            val a = Math.toRadians(((t - 0.5f) * 100f).toDouble())
+            val u = 2f * t - 1f
+            val x = u * bumperHalfW
+            // Matches evalSignalFanPoint conformal corner curve: 0.06..0.50m setback at outer flanks
+            val setback = 0.06f + 0.44f * Math.pow(abs(u).toDouble(), 2.35).toFloat()
+            val y = bumperY + (if (rear) 1f else -1f) * setback
+            val a = Math.toRadians((u * 42f).toDouble())
             val dir = Offset(sin(a).toFloat(), (if (rear) -1f else 1f) * cos(a).toFloat())
             Triple(Offset(x, y), dir, levels[i])
         }

@@ -13,8 +13,15 @@ import kotlinx.serialization.json.Json
  * to an older launcher and the other way round.
  */
 
-/** Bumped when a change can't be skipped over by the older side. */
-const val PROTOCOL_VERSION = 1
+/**
+ * Bumped when a change can't be skipped over by the older side.
+ *
+ * 2: the phone reports where its player is ([NowPlaying.positionMs]) and it
+ *    seeks on command ([PhoneMediaKey]): drag-to-position and 5 second steps.
+ *    Both are skipped cleanly by a protocol 1 side, so a phone says whether it
+ *    can seek in [PhoneAbilities.mediaSeek] rather than this being guessed.
+ */
+const val PROTOCOL_VERSION = 2
 
 /** TCP port the companion app listens on, on the phone's hotspot address. */
 const val LINK_PORT = 47810
@@ -58,7 +65,7 @@ data object Pong : LinkMessage
  */
 @Serializable
 @SerialName("car_location")
-data class CarLocation(val lat: Double, val lng: Double, val at: Long, val saved: Boolean = false) : LinkMessage
+data class CarLocation(val lat: Double, val lng: Double, val at: Long, val saved: Boolean = false, val headingDeg: Float? = null) : LinkMessage
 
 /**
  * Head unit → phone: the parking paid until [endsAt] (0: the timer was
@@ -545,11 +552,18 @@ data class CarNotices(val notices: List<CarNotice>) : LinkMessage
 /**
  * Phone → head unit, on link up and when one changes: what this companion can
  * do for the car beyond the basics. [notifications]: the driver granted it
- * Notification access, so the phone's notifications reach the car.
+ * Notification access, so the phone's notifications reach the car. [mediaSeek]:
+ * the phone's player moves on [PhoneMediaKey] — it reports where it is in
+ * [NowPlaying.positionMs] and it seeks, so the car shows its seek bar and its
+ * 5 s buttons. False for a companion from before protocol 2.
  */
 @Serializable
 @SerialName("abilities")
-data class PhoneAbilities(val sendsTexts: Boolean = false, val notifications: Boolean = false) : LinkMessage
+data class PhoneAbilities(
+    val sendsTexts: Boolean = false,
+    val notifications: Boolean = false,
+    val mediaSeek: Boolean = false
+) : LinkMessage
 
 /** Head unit → phone: send [text] by SMS to [number] ("On my way"); answered by [TextSent] with the same [id]. */
 @Serializable
@@ -561,6 +575,9 @@ data class SendText(val number: String, val text: String, val id: Long) : LinkMe
  * Bluetooth), with its cover, which the unit's Bluetooth doesn't pass on.
  * [artKey] names the picture: [artJpeg] (base64) comes only when it changed,
  * so a play or pause doesn't resend it. An empty [title]: nothing playing.
+ * [positionMs] is where the player was when this was sent, so the unit's seek
+ * bar follows the phone instead of sitting at zero; it is sent on play, pause
+ * and seek, and the unit counts on from there while [playing].
  */
 @Serializable
 @SerialName("now_playing")
@@ -571,17 +588,32 @@ data class NowPlaying(
     val playing: Boolean = false,
     val durationMs: Long = 0,
     val artKey: Int = 0,
-    val artJpeg: String? = null
+    val artJpeg: String? = null,
+    val positionMs: Long = 0
 ) : LinkMessage
 
 /**
  * Head unit → phone: a button of the car's media tile for the player the phone
  * reported in [NowPlaying] (Spotify heard over Bluetooth, on any unit).
+ * [SEEK_BACK] and [SEEK_FORWARD] step [SEEK_STEP_MS] from wherever the phone is
+ * now; [SEEK_TO] goes to [positionMs] exactly (a drag on the unit's seek bar).
+ * A companion from before protocol 2 can't read those three keys: it drops that
+ * one message, so the unit only sends them where it shows a seek bar, which it
+ * does for a phone that says [PhoneAbilities.mediaSeek].
  */
 @Serializable
 @SerialName("phone_media_key")
-data class PhoneMediaKey(val key: Key) : LinkMessage {
-    enum class Key { PLAY_PAUSE, NEXT, PREVIOUS }
+data class PhoneMediaKey(val key: Key, val positionMs: Long = 0) : LinkMessage {
+    enum class Key { PLAY_PAUSE, NEXT, PREVIOUS, SEEK_BACK, SEEK_FORWARD, SEEK_TO }
+
+    companion object {
+        /**
+         * How far the tile's rewind and forward buttons step, in milliseconds. Ten
+         * seconds: short enough to skip an intro, long enough to skip a talked-over
+         * song, and the step every player's own ±10 s button makes.
+         */
+        const val SEEK_STEP_MS = 10_000L
+    }
 }
 
 /** Phone → head unit, on link up and at each change: the phone's battery, exact, and whether it charges. */
@@ -816,6 +848,75 @@ data class OpenMedia(
 @SerialName("waze_stop")
 data object WazeStop : LinkMessage
 
+/**
+ * Phone → head unit: a road report seen on the phone, in Flitsmeister's or
+ * Waze's notification or on their screen ([TrafficText] read it): a camera,
+ * the police, a hazard. [kind] is a [TrafficKind] name; [distanceM] how far
+ * ahead the app said it is, when it said; [lat]/[lng] where the phone was.
+ * An older launcher skips it.
+ */
+@Serializable
+@SerialName("traffic_report")
+data class TrafficReport(
+    val source: String,
+    val kind: String,
+    val text: String,
+    val distanceM: Int? = null,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val bearing: Float? = null,
+    val at: Long = 0L,
+    val reportKey: String = "",
+    val canConfirm: Boolean = false
+) : LinkMessage
+
+/** Head unit → phone: driver tapped "Nog daar" or "Weg" on a traffic popup; relay to notification actions when available. */
+@Serializable
+@SerialName("traffic_feedback")
+data class TrafficFeedback(
+    val reportKey: String,
+    val stillThere: Boolean
+) : LinkMessage
+
+/** Head unit → phone: wake/start background Waze & Flitsmeister when connected. */
+@Serializable
+@SerialName("start_traffic_apps")
+data object StartTrafficApps : LinkMessage
+
+/**
+ * Phone → head unit: the remote in Astra Link's card and screen, like a cast
+ * remote: the unit's volume, its player, its screens. [value] is the volume
+ * for [Action.VOLUME_SET]. The unit answers with [UnitStatus].
+ */
+@Serializable
+@SerialName("unit_control")
+data class UnitControl(
+    val action: Action,
+    val value: Int = 0,
+    val positionMs: Long = 0L
+) : LinkMessage {
+    enum class Action {
+        VOLUME_UP, VOLUME_DOWN, VOLUME_SET, MUTE,
+        PLAY_PAUSE, PLAY, PAUSE, SEEK_TO, SEEK_BACK, SEEK_FORWARD,
+        NEXT, PREVIOUS, HOME, MAP, STATUS
+    }
+}
+
+/** Head unit → phone: the unit's volume and what it plays (including live timeline), for the cast remote. */
+@Serializable
+@SerialName("unit_status")
+data class UnitStatus(
+    val volume: Int,
+    val maxVolume: Int,
+    val muted: Boolean,
+    val playing: Boolean = false,
+    val title: String = "",
+    val artist: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val mediaApp: String = ""
+) : LinkMessage
+
 @Serializable
 data class QueueEntry(
     val id: Long,
@@ -828,4 +929,97 @@ data class QueueEntry(
 data class MediaQueue(
     val app: String,
     val items: List<QueueEntry>
+) : LinkMessage
+
+/**
+ * Phone → head unit: live availability of background traffic sources (Waze as
+ * general base, Flitsmeister for speed-camera priority) and required permissions
+ * so the map can show which traffic engines are linked vs waiting.
+ */
+@Serializable
+@SerialName("traffic_status")
+data class TrafficStatus(
+    val wazeInstalled: Boolean = false,
+    val flitsmeisterInstalled: Boolean = false,
+    val wazeActive: Boolean = false,
+    val flitsmeisterActive: Boolean = false,
+    val notificationsGranted: Boolean = false,
+    val accessibilityOn: Boolean = false,
+    val autoStartBg: Boolean = true
+) : LinkMessage
+
+/**
+ * Phone → head unit: remotely triggers or dismisses Astra diagnostic modals
+ * (3D open-door modal, 3D seatbelt modal, proximity radar overlay, or rearcam preview).
+ */
+@Serializable
+@SerialName("trigger_modal")
+data class TriggerModal(
+    val kind: Kind,
+    val mask: Int = 0,
+    val option: Int = 0,
+) : LinkMessage {
+    enum class Kind { DOORS, BELT, RADAR, REVERSE, DISMISS_ALL, SCENE, TEST_DRIVE }
+
+    companion object {
+        const val DOOR_LF = 1 shl 0
+        const val DOOR_RF = 1 shl 1
+        const val DOOR_LR = 1 shl 2
+        const val DOOR_RR = 1 shl 3
+        const val DOOR_TAIL = 1 shl 4
+        const val DOOR_BONNET = 1 shl 5
+
+        const val BELT_DRIVER = 1 shl 0
+        const val BELT_PASSENGER = 1 shl 1
+        const val BELT_REAR_LEFT = 1 shl 2
+        const val BELT_REAR_MID = 1 shl 3
+        const val BELT_REAR_RIGHT = 1 shl 4
+    }
+}
+
+/**
+ * Phone → head unit: selects the 12V voltage measurement / simulation mode so
+ * fine-grained idle drop and engine-started charging can be verified live on both sides.
+ */
+@Serializable
+@SerialName("battery_test_cmd")
+data class BatteryTestCommand(
+    val mode: Mode
+) : LinkMessage {
+    enum class Mode { LIVE, IDLE_DRAIN, ENGINE_STARTED }
+}
+
+/**
+ * Bidirectional Phone ↔ Head unit state sync for the Car Simulator,
+ * GPS Test Drive, and key Astra Drive settings so both screens stay 1:1.
+ */
+@Serializable
+@SerialName("remote_car_sim")
+data class RemoteCarSim(
+    val on: Boolean = false,
+    val ignition: Boolean = true,
+    val lamps: String = "OFF",
+    val frontFog: Boolean = false,
+    val rearFog: Boolean = false,
+    val turn: String = "OFF",
+    val brake: Boolean = false,
+    val handbrake: Boolean = false,
+    val gear: String = "P",
+    val speedKmh: Float = 0f,
+    val steeringDeg: Float = 0f,
+    val doorMask: Int = 0,
+    val beltOpen: Boolean = false,
+    val pdcRear: Int = 0,
+    val acOn: Boolean = true,
+    val tempC: Float = 21f,
+    val fan: Int = 3,
+    val testDrive: Boolean = false,
+    val mapTheme: String = "astra",
+    val mapMusic: Float = 0f,
+    val musicLights: Float = 0.7f,
+    val ambientMode: String = "auto",
+    val carScale: Float = 2.2f,
+    val paint: String = "#0d1016",
+    val plate: String = "MAXIMUS",
+    val fromPhone: Boolean = true
 ) : LinkMessage

@@ -7,8 +7,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -218,9 +219,11 @@ internal fun Modifier.swipeUpRevealsBar(state: BarAutoHideState, onRevealed: () 
  * on the pill brings the bar back as well as the swipe, which the pages read
  * ([swipeUpRevealsBar]): on some units the swipe also pulls in Android's own bars.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun BarHandle(state: BarAutoHideState, modifier: Modifier = Modifier) {
     if (!state.hidden) return
+    val context = androidx.compose.ui.platform.LocalContext.current
     var words by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         delay(HANDLE_WORDS_MS)
@@ -229,11 +232,13 @@ internal fun BarHandle(state: BarAutoHideState, modifier: Modifier = Modifier) {
     val label = stringResource(R.string.dash_bar_show)
     Column(
         modifier = modifier
-            .clickable(
+            .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClickLabel = label
-            ) { state.reveal() }
+                onClickLabel = label,
+                onLongClick = { MediaMapStage.cycleMode(context) },
+                onClick = { state.reveal() }
+            )
             .semantics { contentDescription = label }
             .padding(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally

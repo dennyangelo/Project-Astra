@@ -1,11 +1,14 @@
 package com.openauto.dash
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
-import com.openauto.dash.vehicle.Computed
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.Intent
 import android.os.Bundle
+import androidx.core.content.ContextCompat
+import com.openauto.dash.vehicle.Computed
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -138,6 +141,7 @@ open class MainActivity : ComponentActivity() {
     // the activity alive across the transition, so we drive it via a Compose
     // state updated from onMultiWindowModeChanged.
     private val inMultiWindow = mutableStateOf(false)
+    private var stageCycleReceiver: BroadcastReceiver? = null
 
     // The language picked in the launcher, if any, over the system's.
     override fun attachBaseContext(newBase: Context) {
@@ -152,6 +156,24 @@ open class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("open_pair", false) == true) {
             CarSyncConfig.openPairRequested.value = true
         }
+        if (intent?.getBooleanExtra("open_youtube_theater", false) == true) {
+            MediaMapStage.launchTheater(this)
+        }
+        SettingsRequest.take(intent)
+        val cycleReceiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.action == MediaMapStage.ACTION_CYCLE_MEDIA_MAP_MODE) {
+                    MediaMapStage.cycleMode(this@MainActivity)
+                }
+            }
+        }
+        stageCycleReceiver = cycleReceiver
+        ContextCompat.registerReceiver(
+            this,
+            cycleReceiver,
+            IntentFilter(MediaMapStage.ACTION_CYCLE_MEDIA_MAP_MODE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
         // Counted until it has held a while: two starts that did not are safe mode at the third.
         SafeMode.dashboardStarting(this)
         MainScreenCover.attach(this)
@@ -237,6 +259,8 @@ open class MainActivity : ComponentActivity() {
                     { BeltAlertOverlay.start(this) },
                     // Road watch's warnings, from the camera of the phone behind the windscreen.
                     { RoadAlertOverlay.start(this) },
+                    // Flitsmeister's and Waze's reports (phone and unit): the glowing card, the voice, the map.
+                    { TrafficReports.start(this) },
                     { GeminiLive.start(this) },
                     { DockedNavBar.start(this) },
                     { FreeformBar.start(this) },
@@ -244,7 +268,9 @@ open class MainActivity : ComponentActivity() {
                     { LearnedSignals.start(this) },
                     // The screen light following the headlights, and spoken camera warnings, when the driver turned them on.
                     { UnitLight.start(this) },
-                    { SpeedCameras.startIfSpeaking(this) },
+                    { SpeedCameras.start(this) },
+                    { LiveTrafficFeed.start(this) },
+                    { TrafficDetour.start(this) },
                     // Coolant and intake kept for twenty minutes, for the Engine temperatures graph.
                     { EngineTemps.start() },
                     // The accessibility service, on by itself where there is a privileged shell.
@@ -258,7 +284,17 @@ open class MainActivity : ComponentActivity() {
                     { ClimateOverlay.start(this) },
                     { VolumeOverlay.start(this) },
                     // A new version runs JIT-only until it is compiled ahead of time.
-                    { CompileAfterUpdate.schedule(this) }
+                    { CompileAfterUpdate.schedule(this) },
+                    // The shared 3D car (door / belt / PDC modals and the home tile): its page, Three.js
+                    // and the Astra J built once offscreen, 3 s after the first frame and when the main
+                    // thread is next idle, so the first alert shows the car at once instead of a cold WebView.
+                    { window.decorView.postDelayed({
+                        if (!isDestroyed) android.os.Looper.myQueue().addIdleHandler {
+                            if (!isDestroyed) runCatching { Astra3DStage.warmUp(this) }
+                                .onFailure { android.util.Log.w("MainActivity", "3D warm-up failed", it) }
+                            false
+                        }
+                    }, 3_000L) }
                 )
             }
         }
@@ -268,7 +304,9 @@ open class MainActivity : ComponentActivity() {
         // built the tiles afresh at the next Home. The dashboard's own Back
         // handlers, added later, still come first.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = Unit
+            override fun handleOnBackPressed() {
+                if (MediaMapStage.active.value) MediaMapStage.close(this@MainActivity)
+            }
         })
 
         setContent {
@@ -276,8 +314,9 @@ open class MainActivity : ComponentActivity() {
             // unless the head unit can keep it off.
             val barForced = FreeformBar.forced.collectAsState().value
             val barHeldOff = FreeformBar.holding.collectAsState().value
-            LaunchedEffect(barForced, barHeldOff) {
-                statusBarForced = barForced
+            val stageActive = MediaMapStage.active.collectAsState().value
+            LaunchedEffect(barForced, barHeldOff, stageActive) {
+                statusBarForced = barForced && !stageActive
                 enableImmersiveFullscreen()
             }
             // The screen's shape as it stands (the display's, not the window's:
@@ -296,6 +335,7 @@ open class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize()) {
                         AutomotiveDashboard(inSplitMode = inMultiWindow.value && isNarrowPane(config.screenWidthDp, config.screenHeightDp))
                         SafeModeBanner(Modifier.align(Alignment.TopCenter))
+                        MediaMapStageOverlay(Modifier.fillMaxSize())
                         // The steering wheel's dashboard buttons move this screen, with a second one to switch to.
                         ScreenFocusMark(screen = 1)
                     }
@@ -328,6 +368,7 @@ open class MainActivity : ComponentActivity() {
             CarSyncConfig.openPairRequested.value = true
             return
         }
+        if (SettingsRequest.take(intent)) return
         if (intent.getBooleanExtra(EXTRA_REFOCUS, false)) return
         val home = if (intent.hasExtra(EXTRA_KEEP_PAGE)) !intent.getBooleanExtra(EXTRA_KEEP_PAGE, false)
         else intent.hasCategory(Intent.CATEGORY_HOME) || intent.action == Intent.ACTION_MAIN
@@ -394,8 +435,24 @@ open class MainActivity : ComponentActivity() {
         MainScreenCover.startUp(this)
         // Home pressed over an app that never stopped the dashboard (a window): no onStart then.
         EmbeddedApp.dashboardBack()
+        MediaMapStage.syncQuickControllerVisibility(this)
         // The unit's 24-hour switch may have changed in its settings meanwhile.
         Units.refresh(this)
+    }
+
+    override fun onDestroy() {
+        stageCycleReceiver?.let { runCatching { unregisterReceiver(it) } }
+        stageCycleReceiver = null
+        runCatching {
+            sendBroadcast(
+                Intent(MediaMapStage.ACTION_SET_QC_BALL_HIDDEN).apply {
+                    setPackage(MediaMapStage.QC_PACKAGE)
+                    putExtra("hidden", false)
+                    putExtra("reason", "main_destroy")
+                }
+            )
+        }
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -420,6 +477,15 @@ open class MainActivity : ComponentActivity() {
             started.value = false
             // Left the screen in one piece: a kill that follows (the unit's sleep) is not a crash.
             SafeMode.dashboardStopped(this)
+            runCatching {
+                sendBroadcast(
+                    Intent(MediaMapStage.ACTION_SET_QC_BALL_HIDDEN).apply {
+                        setPackage(MediaMapStage.QC_PACKAGE)
+                        putExtra("hidden", false)
+                        putExtra("reason", "main_stop")
+                    }
+                )
+            }
         }
         super.onStop()
     }
@@ -483,45 +549,61 @@ open class MainActivity : ComponentActivity() {
 fun OpenAutoDashTheme(content: @Composable () -> Unit) {
     // Material's own scheme follows the dashboard palette, so a stock
     // component (a progress ring, a switch, a menu) never falls back to
-    // Material's purple in the middle of a theme.
-    val surface = DashColors.Card.copy(alpha = 1f)
-    val colorScheme = if (!DashColors.Light) {
-        darkColorScheme(
-            primary = DashColors.Accent,
-            onPrimary = DashColors.OnAccent,
-            secondary = DashColors.Secondary,
-            onSecondary = DashColors.OnAccent,
-            tertiary = DashColors.Accent2,
-            background = DashColors.Background,
-            onBackground = DashColors.TextPrimary,
-            surface = surface,
-            onSurface = DashColors.TextPrimary,
-            surfaceVariant = DashColors.CardHi,
-            onSurfaceVariant = DashColors.TextSecondary,
-            outline = DashColors.Muted,
-            error = DashColors.Critical
-        )
-    } else {
-        lightColorScheme(
-            primary = DashColors.Accent,
-            onPrimary = DashColors.OnAccent,
-            secondary = DashColors.Secondary,
-            onSecondary = DashColors.OnAccent,
-            tertiary = DashColors.Accent2,
-            background = DashColors.Background,
-            onBackground = DashColors.TextPrimary,
-            surface = surface,
-            onSurface = DashColors.TextPrimary,
-            surfaceVariant = DashColors.CardHi,
-            onSurfaceVariant = DashColors.TextSecondary,
-            outline = DashColors.Muted,
-            error = DashColors.Critical
-        )
+    // Material's purple in the middle of a theme. Memoized per palette snapshot
+    // to prevent cascading ColorScheme allocations on unrelated recompositions.
+    val light = DashColors.Light
+    val bg = DashColors.Background
+    val card = DashColors.Card
+    val cardHi = DashColors.CardHi
+    val accent = DashColors.Accent
+    val accent2 = DashColors.Accent2
+    val secondary = DashColors.Secondary
+    val onAccent = DashColors.OnAccent
+    val textPrimary = DashColors.TextPrimary
+    val textSecondary = DashColors.TextSecondary
+    val muted = DashColors.Muted
+    val critical = DashColors.Critical
+    val colorScheme = remember(
+        light, bg, card, cardHi, accent, accent2, secondary, onAccent, textPrimary, textSecondary, muted, critical
+    ) {
+        val surface = card.copy(alpha = 1f)
+        if (!light) {
+            darkColorScheme(
+                primary = accent,
+                onPrimary = onAccent,
+                secondary = secondary,
+                onSecondary = onAccent,
+                tertiary = accent2,
+                background = bg,
+                onBackground = textPrimary,
+                surface = surface,
+                onSurface = textPrimary,
+                surfaceVariant = cardHi,
+                onSurfaceVariant = textSecondary,
+                outline = muted,
+                error = critical
+            )
+        } else {
+            lightColorScheme(
+                primary = accent,
+                onPrimary = onAccent,
+                secondary = secondary,
+                onSecondary = onAccent,
+                tertiary = accent2,
+                background = bg,
+                onBackground = textPrimary,
+                surface = surface,
+                onSurface = textPrimary,
+                surfaceVariant = cardHi,
+                onSurfaceVariant = textSecondary,
+                outline = muted,
+                error = critical
+            )
+        }
     }
     // The status bar is see-through (themes.xml), so the dashboard's background
     // shows behind it: its icons go dark on a day theme, white on a night one.
     val view = LocalView.current
-    val light = DashColors.Light
     if (!view.isInEditMode) {
         // Only when day turns to night or back: the theme recomposes at every
         // frame of a palette fade, and this is a system call each time.

@@ -19,8 +19,8 @@
     <string name="phone_carrier_auto_detail">Eerst Bluetooth, de hotspot van de telefoon als Bluetooth niemand vindt</string>
     <string name="phone_carrier_bluetooth_detail">Geen hotspot nodig, maar grote zendingen zoals de autoafbeelding gaan trager</string>
     <string name="phone_carrier_wifi_detail">Sneller, maar de hotspot van de telefoon moet aan staan</string>
-    <string name="phone_gps">Gps van de telefoon gebruiken</string>
-    <string name="phone_gps_detail">Is de telefoon verbonden, dan vervangt zijn gps die van het toestel: meer satellieten, positie in seconden</string>
+    <string name="phone_gps">Gps van de telefoon als terugval</string>
+    <string name="phone_gps_detail">De eigen gps van het toestel gaat altijd voor. Heeft het toestel zelf geen positie (garage, koude start), dan neemt die van de telefoon het over: meer satellieten, positie in seconden</string>
     <string name="phone_unit_notifs">Meldingen van het toestel</string>
     <string name="phone_unit_notifs_detail">De eigen meldingen van het toestel, zoals sms’jes naar zijn simkaart, naast die van de telefoon tonen</string>
     <string name="phone_gps_in_use">In gebruik: %1$d satellieten van de telefoon</string>
@@ -88,4 +88,8 @@
     <string name="phone_keypad_delete">Laatste cijfer wissen</string>
     <string name="phone_unit_app">Telefoon-app van het toestel</string>
     <string name="phone_pair_typed">Geen camera? Typ deze code in de app</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Telefoon verbinden</string>
+    <string name="phone_connect_profile">Verbind %1$s</string>
+    <string name="phone_connect_detail">Zoekt %1$s via Bluetooth, of op zijn hotspot</string>
 </resources>

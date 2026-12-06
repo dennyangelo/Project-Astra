@@ -3,9 +3,11 @@
 package com.openauto.dash
 
 import com.openauto.dash.vehicle.K
+import com.openauto.dash.vehicle.Vehicle
 import com.openauto.dash.vehicle.rememberGauges
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
+import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -308,6 +310,7 @@ internal fun StandardTopBar(m: TopBarModel) {
                     Row(modifier = Modifier.layoutId(BarRank.ALERTS), verticalAlignment = Alignment.CenterVertically) {
                         VehicleAlerts()
                     }
+                    Box(Modifier.layoutId(BarRank.TEMP).padding(end = 6.dp)) { ClimateBarPill() }
                     Box(Modifier.layoutId(BarRank.PHONE).padding(end = 6.dp)) { PhonePill() }
                     if (m.setupPending) {
                         Box(Modifier.layoutId(BarRank.SETUP).padding(end = 6.dp)) {
@@ -741,7 +744,7 @@ internal fun ObdPill(state: ObdConnectionState, onConnect: () -> Unit, modifier:
         Row(
             modifier = Modifier
                 .padding(horizontal = 4.dp)
-                .height(40.dp)
+                .height(36.dp)
                 .clip(shape)
                 .background(if (off) Color.Transparent else color.copy(alpha = 0.14f))
                 .border(1.dp, if (off) DashColors.Line else color.copy(alpha = 0.5f), shape)
@@ -817,6 +820,32 @@ internal fun weatherWait(hasLocation: Boolean, error: String?): WeatherWait = wh
  * ([PhoneLink.battery]); else as the head unit's Bluetooth gives it, five
  * bars ([UnitSignals]). Nothing while no phone is connected either way.
  */
+@Composable
+internal fun ClimateBarPill(modifier: Modifier = Modifier) {
+    val clim by Vehicle.bus.value(K.CLIMATE).collectAsState(null)
+    val outsideC = rememberOutsideTempC()
+    val units = LocalUnits.current
+    val text = formatClimateBarText(clim, outsideC, units) ?: return
+    val shape = DashShape.Pill
+    Row(
+        modifier = modifier
+            .height(36.dp)
+            .clip(shape)
+            .border(1.dp, if (clim?.ac == true) DashColors.Accent.copy(alpha = 0.55f) else DashColors.Line, shape)
+            .background(if (clim?.ac == true) DashColors.Accent.copy(alpha = 0.12f) else Color.Transparent)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            color = DashColors.TextPrimary,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
 @Composable
 internal fun PhonePill(modifier: Modifier = Modifier) {
     val phone by UnitSignals.phone.collectAsState()

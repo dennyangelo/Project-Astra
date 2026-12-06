@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The location puck under the 3D car (MapCar3D): a red glow lying on the road, round
+     so the puck's turning with the heading never shows. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <size android:width="66dp" android:height="66dp" />
+    <gradient
+        android:type="radial"
+        android:gradientRadius="33dp"
+        android:startColor="#55FF1A12"
+        android:centerColor="#1DFF1A12"
+        android:endColor="#00FF1A12" />
+</shape>

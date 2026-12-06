@@ -19,8 +19,8 @@
     <string name="phone_carrier_auto_detail">Zuerst Bluetooth, der Hotspot des Telefons, wenn Bluetooth niemanden findet</string>
     <string name="phone_carrier_bluetooth_detail">Kein Hotspot nötig, aber große Sendungen wie das Autobild dauern länger</string>
     <string name="phone_carrier_wifi_detail">Schneller, aber der Hotspot des Telefons muss an sein</string>
-    <string name="phone_gps">GPS des Telefons nutzen</string>
-    <string name="phone_gps_detail">Ist das Telefon verbunden, ersetzt sein GPS das des Geräts: mehr Satelliten, Position in Sekunden</string>
+    <string name="phone_gps">GPS des Telefons als Rückfall</string>
+    <string name="phone_gps_detail">Zuerst zählt das eigene GPS des Geräts. Hat das Gerät keine eigene Position (Garage, Kaltstart), springt das des Telefons ein: mehr Satelliten, Position in Sekunden</string>
     <string name="phone_unit_notifs">Benachrichtigungen des Geräts</string>
     <string name="phone_unit_notifs_detail">Die eigenen Benachrichtigungen des Geräts, etwa SMS an seine SIM, neben denen des Telefons zeigen</string>
     <string name="phone_gps_in_use">Aktiv: %1$d Satelliten vom Telefon</string>
@@ -88,4 +88,8 @@
     <string name="phone_keypad_delete">Letzte Ziffer löschen</string>
     <string name="phone_unit_app">Telefon-App des Geräts</string>
     <string name="phone_pair_typed">Keine Kamera? Diesen Code in der App eingeben</string>
+    <!-- Looking for the phone now, at the driver's tap, instead of waiting for the tries. -->
+    <string name="phone_connect">Telefon verbinden</string>
+    <string name="phone_connect_profile">%1$s verbinden</string>
+    <string name="phone_connect_detail">Sucht %1$s per Bluetooth oder über seinen Hotspot</string>
 </resources>

@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** Where the car was last seen: the last place it stopped, or the spot saved on its dashboard. */
-data class CarSpotInfo(val lat: Double, val lng: Double, val at: Long, val saved: Boolean)
+data class CarSpotInfo(val lat: Double, val lng: Double, val at: Long, val saved: Boolean, val headingDeg: Float? = null)
 
 /**
  * The car's last known position, as the head unit reports it over the link
@@ -28,7 +28,8 @@ object CarSpot {
                 lat = java.lang.Double.longBitsToDouble(p.getLong("lat", 0L)),
                 lng = java.lang.Double.longBitsToDouble(p.getLong("lng", 0L)),
                 at = p.getLong("at", 0L),
-                saved = p.getBoolean("saved", false)
+                saved = p.getBoolean("saved", false),
+                headingDeg = if (p.contains("heading_deg")) p.getFloat("heading_deg", 0f) else null
             )
             loaded = true
         }
@@ -40,15 +41,17 @@ object CarSpot {
     fun update(context: Context, report: CarLocation) {
         val current = load(context)
         if (current != null && current.at > report.at) return
-        val next = CarSpotInfo(report.lat, report.lng, report.at, report.saved)
+        val next = CarSpotInfo(report.lat, report.lng, report.at, report.saved, report.headingDeg ?: current?.headingDeg)
         if (next == current) return
         _spot.value = next
-        prefs(context).edit()
-            .putLong("lat", java.lang.Double.doubleToRawLongBits(next.lat))
-            .putLong("lng", java.lang.Double.doubleToRawLongBits(next.lng))
-            .putLong("at", next.at)
-            .putBoolean("saved", next.saved)
-            .apply()
+        prefs(context).edit().apply {
+            putLong("lat", java.lang.Double.doubleToRawLongBits(next.lat))
+            putLong("lng", java.lang.Double.doubleToRawLongBits(next.lng))
+            putLong("at", next.at)
+            putBoolean("saved", next.saved)
+            if (next.headingDeg != null) putFloat("heading_deg", next.headingDeg)
+            apply()
+        }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

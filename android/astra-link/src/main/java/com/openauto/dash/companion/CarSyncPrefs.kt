@@ -9,6 +9,8 @@ object CarSyncPrefs {
     private const val KEY_WAZE_SYNC = "waze_sync"
     private const val KEY_AUTO_KEYBOARD = "auto_keyboard"
     private const val KEY_CALLS = "calls_sync"
+    private const val KEY_AUTO_TRAFFIC_BG = "auto_traffic_bg"
+    private const val KEY_AUTO_LAUNCH_UI_WINDOWS = "auto_launch_traffic_windows"
 
     private fun p(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -26,4 +28,11 @@ object CarSyncPrefs {
 
     fun callsSync(c: Context): Boolean = p(c).getBoolean(KEY_CALLS, true)
     fun setCallsSync(c: Context, on: Boolean) = p(c).edit().putBoolean(KEY_CALLS, on).apply()
+
+    fun autoTrafficBg(c: Context): Boolean = p(c).getBoolean(KEY_AUTO_TRAFFIC_BG, true)
+    fun setAutoTrafficBg(c: Context, on: Boolean) = p(c).edit().putBoolean(KEY_AUTO_TRAFFIC_BG, on).apply()
+
+    /** Windowless by default: never auto-flash Waze/Flitsmeister UI windows on link connect unless opted in. */
+    fun autoLaunchUiWindows(c: Context): Boolean = p(c).getBoolean(KEY_AUTO_LAUNCH_UI_WINDOWS, false)
+    fun setAutoLaunchUiWindows(c: Context, on: Boolean) = p(c).edit().putBoolean(KEY_AUTO_LAUNCH_UI_WINDOWS, on).apply()
 }

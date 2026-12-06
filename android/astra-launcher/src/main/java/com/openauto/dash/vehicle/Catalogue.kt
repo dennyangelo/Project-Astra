@@ -60,6 +60,7 @@ object K {
     /** The turn indicators (the hazards flash both and are in [LIGHTS] too). */
     val INDICATORS = Key.State<Indicators>("indicators", Domain.BODY, DISPLAY)
     val HANDBRAKE = Key.State<Boolean>("handbrake", Domain.BODY, DISPLAY)
+    val BRAKE = Key.State<Boolean>("brake", Domain.BODY, SAFETY)
     /** True = unfastened. */
     val DRIVER_BELT = Key.State<Boolean>("driver_belt", Domain.BODY, WARNING)
 
@@ -77,7 +78,7 @@ object K {
     val all: List<Key<*>> = listOf(
         VEHICLE_SPEED, GPS_SPEED, SPEED, STEERING_ANGLE, RPM, THROTTLE, ENGINE_LOAD, COOLANT_TEMP, INTAKE_TEMP,
         ENGINE_RUNNING, GEAR, IGNITION, FUEL_FLOW, BATTERY_VOLTS, FUEL_LEVEL, RANGE, FUEL_CONSUMPTION, OUTSIDE_TEMP, FORECAST_TEMP,
-        AMBIENT_TEMP, DOORS, REVERSE, HEADLIGHTS, LIGHTS, INDICATORS, HANDBRAKE, DRIVER_BELT, CLIMATE, RADAR, TYRES, ODOMETER, TRIP_DISTANCE
+        AMBIENT_TEMP, DOORS, REVERSE, HEADLIGHTS, LIGHTS, INDICATORS, HANDBRAKE, BRAKE, DRIVER_BELT, CLIMATE, RADAR, TYRES, ODOMETER, TRIP_DISTANCE
     )
 }
 

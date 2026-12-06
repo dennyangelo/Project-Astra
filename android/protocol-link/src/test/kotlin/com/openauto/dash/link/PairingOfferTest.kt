@@ -42,7 +42,7 @@ class PairingOfferTest {
     @Test
     fun displayOffersKeepTheirKind() {
         val offer = PairingOffer.create("Rear screen", kind = PairingOffer.Kind.DISPLAY)
-        assertTrue(offer.toUri().startsWith("dashwheel://display?"))
+        assertTrue(offer.toUri().startsWith("astra://display?"))
         val back = PairingOffer.parse(offer.toUri())!!
         assertEquals(PairingOffer.Kind.DISPLAY, back.kind)
         assertEquals(offer.id, back.id)
@@ -50,6 +50,17 @@ class PairingOfferTest {
         // A head unit's code stays what it always was.
         assertEquals(PairingOffer.Kind.HEAD_UNIT, PairingOffer.parse(PairingOffer.create("Unit").toUri())!!.kind)
         assertNull(PairingOffer.parse(offer.toUri().replace("://display?", "://screen?")))
+    }
+
+    @Test
+    fun codesPrintedBeforeTheAppWasCalledAstraStillRead() {
+        val offer = PairingOffer.create("Unit")
+        val legacy = offer.toUri().replaceFirst("astra://", "dashwheel://")
+        val back = PairingOffer.parse(legacy) ?: error("a dashwheel:// code still pairs")
+        assertEquals(offer.id, back.id)
+        assertArrayEquals(offer.secret, back.secret)
+        // Only what this side prints is the Astra scheme.
+        assertTrue(offer.toUri().startsWith("astra://pair?"))
     }
 
     @Test
@@ -69,5 +80,15 @@ class PairingOfferTest {
         }
         assertNull(PairingOffer.parse("ABCD-EFGH"))
         assertNull(PairingOffer.parse("UUUU-UUUU-UUUU-UUUU-UUUU-UUUU"))
+    }
+
+    @Test
+    fun roundTripsOptionalUnitLanIp() {
+        val base = PairingOffer.create("Astra")
+        val withIp = PairingOffer(base.id, base.unitName, base.secret, base.kind, base.code, unitIp = "192.168.2.25")
+        val back = PairingOffer.parse(withIp.toUri())!!
+        assertEquals("192.168.2.25", back.unitIp)
+        assertEquals(base.id, back.id)
+        assertArrayEquals(base.secret, back.secret)
     }
 }

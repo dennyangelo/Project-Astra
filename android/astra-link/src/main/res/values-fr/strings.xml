@@ -286,4 +286,7 @@
     <string name="pair_type">Taper le code à la place</string>
     <string name="pair_type_title">Tapez le code de la voiture</string>
     <string name="pair_type_hint">Le code sous le QR sur l\'écran de la voiture</string>
+    <string name="hotspot_channel">Point d\'accès pour la voiture</string>
+    <string name="hotspot_title">Activez le point d\'accès pour la voiture</string>
+    <string name="hotspot_text">La voiture est connectée en Bluetooth mais n\'atteint pas ce téléphone. Touchez pour activer le point d\'accès, la liaison passera alors en wifi.</string>
 </resources>

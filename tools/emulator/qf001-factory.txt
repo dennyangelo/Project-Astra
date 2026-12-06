@@ -1,0 +1,84 @@
+# The 8888 menu: the factory screen of com.qf.carsettings, row for row, off the
+# unit.
+#
+# Read off the unit itself (2026-12-06), not typed: `am start -n
+# com.qf.carsettings/.activity.FactorySettingsActivity`, then a uiautomator dump
+# every screen while scrolling the list to its end. One row per line,
+# `number|label|value`, in the order the screen draws them. The value is what the
+# row shows: `on` / `off` for a switch, `[this] / that` for a pair of radio
+# buttons (the bracketed one is the one checked), blank where the row only opens
+# another screen or the screen prints nothing. Nothing here is invented - a blank
+# column means the unit showed nothing in it.
+#
+#     .\tools\emulator\unit.ps1 factory          # print this list
+#     .\tools\emulator\unit.ps1 factory -Save    # read the unit again and rewrite it
+#
+# The numbers are the rows' own: 1 to 47, one per row, in the order the screen
+# draws them, nothing skipped. Read in 250 px steps: a faster drag carries rows
+# past a dump and makes the menu look as if it has gaps (it did, first time).
+#
+# Why this file is the copy, and the menu itself is not:
+#   - the app is /system/priv-app/QF_CarSettings/QF_CarSettings.apk, v1.0.0,
+#     targetSdk 26, and declares android:sharedUserId="android.uid.system";
+#   - its only native code is armeabi/armeabi-v7a (libmsusb.so, libusb101.so), so
+#     the x86_64 guest answers INSTALL_FAILED_NO_MATCHING_ABIS;
+#   - the values are not files. com.qf.framework exposes
+#     TRANSACTION_restoreFactorySettings over its own binder into the MCU, so
+#     even a running copy would draw an empty screen without the vendor service
+#     (com.qf.framework's MainService) and the chip behind it.
+# The password the menu asks for sits in the app's own dex as the string `8888`
+# (the 8888 press in Car Settings); started directly, the activity opens straight
+# onto the list.
+#
+# What is 1:1 without the app: the rows that live in Settings, which the `props`
+# and `settings` verbs already put on the AVD. Item 1 is
+# global.KeyCarBand=carband_opel, global.KeyCarVersion=astra_j_11_all and
+# system.can_current_car_mode. The rest is behind the vendor service.
+
+1|Car model(Serial port device)|[Raise]-[Opel]-[Astra]-[11-15(J)]
+2|Steering Wheel Setting|
+3|Screen touch button study|
+4|Screen physical button study|
+5|Remote button study|
+6|Logo set|
+7|Launcher selection|
+8|Display set|
+9|Reverse rgb|off
+10|Prohibition of watching videos while driving|off
+11|Video floating play|on
+12|Navigation multi-window display|off
+13|Power volume|0db
+14|Reverse video mirror|Normal
+15|Front camera mirror|Normal
+16|Right camera mirror|Normal
+17|Reverse mode|AHD 1080P25
+18|AUX mode|NTSC
+19|AUX2 mode|NTSC
+20|360 reverse function|off
+21|360 reverse mode|AHD 1080P25
+22|Switch knob 1 and 2|off
+23|Knob Set1|[Forward] / Reverse
+24|Knob Set2|[Forward] / Reverse
+25|USB set|USB2.0 / [USB1.1]
+26|Touch calibration|
+27|Touch test|off
+28|Allow installation of applications from unknown sources|on
+29|Media files decorded by Soft|off
+30|Panel connection wheel|off
+31|Sleep whitelist|
+32|Import Boot Animation|
+33|Radio Area|Western Europe
+34|Radio RDS switch|on
+35|Save log switch|off
+36|Colorful Light Switch|off
+37|Support split screen|on
+38|Dual Bluetooth|on
+39|Bluetooth transmission|off
+40|USB Ethernet Enable|on
+41|Zlink Hicar Enable|on
+42|Modify IMEI|
+43|Amplifier type|[Internal AMP] / External AMP
+44|Power amplifier control line function|[Fan control] / AMP control
+45|Show fan control application icon|on
+46|Export FactorySet|
+47|Import FactorySet|

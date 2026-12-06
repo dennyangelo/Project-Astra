@@ -245,6 +245,10 @@
     <string name="settings_side_rail_detail">Les boutons de la barre se tiennent côté conducteur, le long de l\'écran</string>
     <string name="settings_tabs_nav">Onglets au lieu du balayage</string>
     <string name="settings_tabs_nav_detail">Les tableaux de bord se touchent dans la barre latérale ; il la faut. S\'active tout seul quand une appli de carte est sous les tableaux de bord.</string>
+    <string name="settings_rail_items">Boutons de la barre latérale</string>
+    <string name="rail_items_hint">Touchez un bouton pour le retirer de la barre latérale ou le remettre ; les flèches règlent l\'ordre.</string>
+    <string name="rail_items_off">La barre latérale est désactivée : activez-la ci-dessus pour utiliser ces boutons.</string>
+
     <string name="about_free_open_source">Astra est gratuit.</string>
     <string name="about_updates_play">Les mises à jour viennent de Google Play</string>
     <string name="settings_obd_source_label">Données OBD depuis</string>

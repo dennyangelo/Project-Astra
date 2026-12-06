@@ -71,7 +71,13 @@ data class CarTelemetry(
     /** The headlights (dipped or main beam) are on. */
     val lights: Boolean = false,
     /** Experimental features are switched on in the car's Settings: the phone may offer its drawn road. */
-    val experimental: Boolean = false
+    val experimental: Boolean = false,
+    /** Car 12V battery voltage (V) from OBD/CAN or head unit MCU power monitor. */
+    val batteryVolts: Double? = null,
+    /** Ignition / ACC state when reported by the vehicle bus. */
+    val accOn: Boolean? = null,
+    /** Climate blower fan level (0 when off or not reported). */
+    val acBlower: Int = 0
 ) : LinkMessage
 
 /**

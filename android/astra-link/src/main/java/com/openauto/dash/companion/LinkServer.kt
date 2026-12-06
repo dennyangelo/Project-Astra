@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -101,6 +104,17 @@ object LinkServer {
     private val _state = MutableStateFlow<LinkState>(LinkState.Off)
     val state: StateFlow<LinkState> = _state
 
+    private val batteryTracker = CarBatteryTracker()
+    private val _battery = MutableStateFlow(
+        batteryTracker.record(System.currentTimeMillis(), CarBatteryInput(volts = null, stale = true))
+    )
+    val battery: StateFlow<CarBatteryEstimate> = _battery
+    private val _batteryFineMode = MutableStateFlow(true)
+    val batteryFineMode: StateFlow<Boolean> = _batteryFineMode
+    private val _batteryTestMode = MutableStateFlow(BatteryTestMode.LIVE)
+    val batteryTestMode: StateFlow<BatteryTestMode> = _batteryTestMode
+    @Volatile private var lastBatteryInput: CarBatteryInput? = null
+
     /**
      * What last happened on the link, as a short technical line under the
      * status: read out when the car does not connect, to tell where it stops.
@@ -124,6 +138,9 @@ object LinkServer {
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private var bluetoothServer: BluetoothServerSocket? = null
     @Volatile private var savedUnitIp: String? = null
+    @Volatile private var discoveredUnitIp: String? = null
+    @Volatile private var lastDialFailNoteAt: Long = 0L
+    private val dialWake = Object()
 
     fun setUnitIp(context: Context, ip: String) {
         val clean = ip.trim()
@@ -131,6 +148,21 @@ object LinkServer {
         savedUnitIp = clean
         context.getSharedPreferences("car_connect_net", Context.MODE_PRIVATE)
             .edit().putString("unit_ip", clean).apply()
+        kickDial()
+    }
+
+    /** Wakes the LAN dial & UDP announcement threads right away (e.g. right after QR confirm). */
+    fun kickDial() {
+        synchronized(dialWake) { dialWake.notifyAll() }
+    }
+
+    /** Closes any previous unit's stale session when the user confirms a freshly scanned QR pairing. */
+    fun switchForPairing(newPairingId: String) {
+        val current = session
+        if (current != null && current.pairingId != newPairingId) {
+            current.close()
+        }
+        kickDial()
     }
     /** Listening at all (over the port, over Bluetooth, or both). */
     @Volatile private var running = false
@@ -212,6 +244,11 @@ object LinkServer {
 
     /** Ends the link of the pairing [id] now (the driver removed it), rather than at its next message. */
     fun forget(id: String) {
+        if (PairedUnits.units.value.isEmpty()) {
+            batteryTracker.reset()
+            lastBatteryInput = null
+            _battery.value = batteryTracker.record(System.currentTimeMillis(), CarBatteryInput(volts = null, stale = true))
+        }
         val current = session ?: return
         if (current.pairingId == id) current.close()
     }
@@ -273,6 +310,12 @@ object LinkServer {
                 if (msg.startsWith("ASTRA_DISCOVER")) {
                     val resp = java.net.DatagramPacket(replyBytes, replyBytes.size, pkt.address, pkt.port)
                     udp.send(resp)
+                    pkt.address?.hostAddress?.takeIf { it.isNotBlank() }?.let { ip ->
+                        if (discoveredUnitIp != ip) {
+                            discoveredUnitIp = ip
+                            kickDial()
+                        }
+                    }
                 }
             } catch (_: Exception) {
                 break
@@ -289,7 +332,7 @@ object LinkServer {
                     java.net.DatagramSocket().use { sock ->
                         sock.broadcast = true
                         val targets = linkedSetOf<java.net.InetAddress>()
-                        savedUnitIp?.let { ip ->
+                        listOfNotNull(savedUnitIp, discoveredUnitIp).distinct().forEach { ip ->
                             runCatching { targets.add(java.net.InetAddress.getByName(ip)) }
                         }
                         runCatching { targets.add(java.net.InetAddress.getByName("255.255.255.255")) }
@@ -309,32 +352,51 @@ object LinkServer {
                 }
             }
             try {
-                Thread.sleep(2000L)
+                synchronized(dialWake) { dialWake.wait(2000L) }
             } catch (_: InterruptedException) {
                 break
             }
         }
     }
 
+    private fun wifiNetwork(context: Context): Network? {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        @Suppress("DEPRECATION")
+        val networks = (listOfNotNull(cm.activeNetwork) + cm.allNetworks).distinct()
+        return networks.firstOrNull { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+    }
+
     private fun dialUnitLoop(context: Context, mine: Int) {
         while (running && generation == mine) {
-            val ip = savedUnitIp
-            if (_state.value is LinkState.Waiting && !ip.isNullOrBlank()) {
-                val sock = Socket()
-                try {
-                    sock.connect(InetSocketAddress(ip, LINK_PORT), 3000)
-                    if (handshakes.tryAcquire()) {
-                        note("$ip: connected to head unit")
-                        serveTcp(context, sock, ip)
-                    } else {
+            val targets = listOfNotNull(savedUnitIp, discoveredUnitIp).distinct()
+            if (_state.value is LinkState.Waiting && targets.isNotEmpty() && PairedUnits.units.value.isNotEmpty()) {
+                val wifiNet = wifiNetwork(context)
+                for (ip in targets) {
+                    if (!running || generation != mine || _state.value !is LinkState.Waiting) break
+                    val sock = runCatching { wifiNet?.socketFactory?.createSocket() }.getOrNull() ?: Socket()
+                    try {
+                        sock.connect(InetSocketAddress(ip, LINK_PORT), 3000)
+                        if (handshakes.tryAcquire()) {
+                            note("$ip: connected to head unit")
+                            serveTcp(context, sock, ip)
+                            break
+                        } else {
+                            runCatching { sock.close() }
+                        }
+                    } catch (e: Exception) {
                         runCatching { sock.close() }
+                        val now = System.currentTimeMillis()
+                        if (now - lastDialFailNoteAt >= 15_000L) {
+                            lastDialFailNoteAt = now
+                            note("$ip:$LINK_PORT unreachable (${e.javaClass.simpleName})")
+                        }
                     }
-                } catch (_: Exception) {
-                    runCatching { sock.close() }
                 }
             }
             try {
-                Thread.sleep(3000L)
+                synchronized(dialWake) { dialWake.wait(3000L) }
             } catch (_: InterruptedException) {
                 break
             }
@@ -513,6 +575,7 @@ object LinkServer {
         PhoneLists.linked()
         PhoneMedia.linked(context)
         PhoneBatteryWatch.current(context)?.let(::send)
+        TrafficRelay.onLinkConnected(context)
         val linkedAt = System.currentTimeMillis()
         var ended = "replaced or closed here"
         // What got through from the car: bytes without whole messages is a link losing some on the way (#118).
@@ -544,6 +607,13 @@ object LinkServer {
                     lastEnd = "${conn.label}: link ended after ${(System.currentTimeMillis() - linkedAt) / 1000} s: $ended, heard $heard messages$bytes"
                     note(lastEnd.orEmpty())
                     session = null
+                    UnitRemoteControl.status.value = null
+                    PhoneMedia.onLinkDown(context)
+                    TrafficRelay.onLinkDisconnected()
+                    lastBatteryInput?.let { prev ->
+                        _battery.value = batteryTracker.record(System.currentTimeMillis(), prev.copy(stale = true))
+                    }
+                    refreshBatteryTicker()
                     if (running) _state.value = LinkState.Waiting
                     // No head unit to relay to: the OBD adapter is let go for the next start.
                     ObdRelay.close()
@@ -589,6 +659,10 @@ object LinkServer {
             is ParkingTimer -> ParkingReminder.update(context, message)
             is CarLog -> send(CarLogAck(message.id, CarLogStore.receive(context, message)))
             is CarLookAck -> CarLookSender.acked(message)
+            is com.openauto.dash.link.UnitStatus -> {
+                UnitRemoteControl.status.value = message
+                PhoneMedia.onUnitStatus(message)
+            }
             is com.openauto.dash.link.OwnCarBack -> OwnCarPicture.receive(context, message.png)
             is DriveSync -> DriveJournal.sync(context, message.drives)
             is DriveReport -> DriveJournal.update(context, message.drive)
@@ -600,6 +674,8 @@ object LinkServer {
             is PointerAccess -> CarTouchpad.answered(message)
             is RescueResult -> CarRescue.answered(message)
             is PhotoAnswer -> PhotoQuestions.answered(message)
+            is com.openauto.dash.link.TrafficFeedback -> main.post { TrafficRelay.sendFeedback(message.reportKey, message.stillThere) }
+            com.openauto.dash.link.StartTrafficApps -> TrafficRelay.ensureBackgroundApps(context, onlyMissing = true)
             ObdOpen -> ObdRelay.open(context)
             ObdClose -> ObdRelay.close()
             is ObdTx -> ObdRelay.write(message.data)
@@ -607,14 +683,87 @@ object LinkServer {
             is FuelReport -> FuelJournal.update(context, message.fill)
             is CarNotices -> main.post { CarNewsStore.update(context, message) }
             is SendText -> main.post { send(TextSent(message.id, TextSender.send(context, message.number, message.text))) }
-            // The car's own speed and indicators, for the road recorder's picture and notes; and its word to keep a clip.
-            is CarTelemetry -> RoadTelemetry.update(message)
+            // The car's own speed, indicators, and 12V telemetry for road notes and battery runtime estimation.
+            is CarTelemetry -> {
+                RoadTelemetry.update(message)
+                val input = CarBatteryInput(
+                    volts = message.batteryVolts,
+                    rpm = message.rpm,
+                    accOn = message.accOn,
+                    headlightsOn = message.lights,
+                    acBlowerLevel = message.acBlower,
+                    stale = false
+                )
+                lastBatteryInput = input
+                _battery.value = batteryTracker.record(System.currentTimeMillis(), input)
+                refreshBatteryTicker()
+            }
             is KeepClip -> RoadRecorder.active?.keep(message.reason)
             is PhoneMediaKey -> PhoneMedia.key(message.key, message.positionMs)
+            is com.openauto.dash.link.RemoteCarSim -> if (!message.fromPhone) _remoteCarSim.value = message
             // A car paired by typing its code came without a name: its own, once it says it.
             is Hello -> PairedUnits.nameTyped(context, link.pairingId, message.deviceName)
             else -> Unit
         }
+    }
+
+    private val batteryTickRunnable = object : Runnable {
+        override fun run() {
+            val testing = _batteryTestMode.value != BatteryTestMode.LIVE
+            val fineLive = _batteryFineMode.value && _state.value is LinkState.Connected && lastBatteryInput != null
+            if (!testing && !fineLive) return
+            val base = lastBatteryInput ?: CarBatteryInput(volts = null, accOn = true, stale = true)
+            _battery.value = batteryTracker.record(System.currentTimeMillis(), base)
+            main.postDelayed(this, 1_000L)
+        }
+    }
+
+    private fun refreshBatteryTicker() {
+        main.removeCallbacks(batteryTickRunnable)
+        val testing = _batteryTestMode.value != BatteryTestMode.LIVE
+        val fineLive = _batteryFineMode.value && _state.value is LinkState.Connected && lastBatteryInput != null
+        if (testing || fineLive) {
+            main.post(batteryTickRunnable)
+        }
+    }
+
+    fun setBatteryFineEstimation(enabled: Boolean) {
+        _batteryFineMode.value = enabled
+        batteryTracker.fineEstimationEnabled = enabled
+        val base = lastBatteryInput ?: CarBatteryInput(volts = null, accOn = true, stale = true)
+        _battery.value = batteryTracker.record(System.currentTimeMillis(), base)
+        refreshBatteryTicker()
+    }
+
+    fun setBatteryTestMode(mode: BatteryTestMode) {
+        _batteryTestMode.value = mode
+        batteryTracker.startTest(mode, System.currentTimeMillis(), lastBatteryInput?.volts)
+        val base = lastBatteryInput ?: CarBatteryInput(volts = null, accOn = true, stale = true)
+        _battery.value = batteryTracker.record(System.currentTimeMillis(), base)
+        val wireMode = when (mode) {
+            BatteryTestMode.LIVE -> com.openauto.dash.link.BatteryTestCommand.Mode.LIVE
+            BatteryTestMode.IDLE_DRAIN_TEST -> com.openauto.dash.link.BatteryTestCommand.Mode.IDLE_DRAIN
+            BatteryTestMode.ENGINE_STARTED_TEST -> com.openauto.dash.link.BatteryTestCommand.Mode.ENGINE_STARTED
+        }
+        send(com.openauto.dash.link.BatteryTestCommand(wireMode))
+        refreshBatteryTicker()
+    }
+
+    private val _remoteCarSim = MutableStateFlow(com.openauto.dash.link.RemoteCarSim(fromPhone = false))
+    val remoteCarSim: StateFlow<com.openauto.dash.link.RemoteCarSim> = _remoteCarSim
+
+    fun sendRemoteCarSim(next: com.openauto.dash.link.RemoteCarSim) {
+        val outgoing = next.copy(fromPhone = true)
+        _remoteCarSim.value = outgoing
+        send(outgoing)
+    }
+
+    fun triggerModal(
+        kind: com.openauto.dash.link.TriggerModal.Kind,
+        mask: Int = 0,
+        option: Int = 0
+    ) {
+        send(com.openauto.dash.link.TriggerModal(kind = kind, mask = mask, option = option))
     }
 
     /** Notification actions run on the main thread, where the listener lives. */

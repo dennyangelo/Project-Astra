@@ -245,6 +245,10 @@
     <string name="settings_side_rail_detail">Los botones de la barra quedan del lado del conductor, a lo largo de la pantalla</string>
     <string name="settings_tabs_nav">Pestañas en lugar de deslizar</string>
     <string name="settings_tabs_nav_detail">Los paneles se tocan en la barra lateral; necesita la barra. Se activa solo cuando una app de mapas está bajo los paneles.</string>
+    <string name="settings_rail_items">Botones de la barra lateral</string>
+    <string name="rail_items_hint">Toca un botón para quitarlo de la barra lateral o devolverlo; las flechas fijan el orden.</string>
+    <string name="rail_items_off">La barra lateral está desactivada: actívala arriba para usar estos botones.</string>
+
     <string name="about_free_open_source">Astra es de uso gratuito.</string>
     <string name="about_updates_play">Las actualizaciones vienen de Google Play</string>
     <string name="settings_obd_source_label">Datos OBD desde</string>
