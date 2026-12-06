@@ -146,13 +146,14 @@ internal object AstraDrive {
     fun load(context: Context) {
         if (loaded) return
         loaded = true
-        _enabled.value = prefs(context)[ENABLED]
+        // the only map: always on (the stored switch from before is not read any more)
+        _enabled.value = true
         _scenes.value = prefs(context)[SCENES]
     }
 
     fun <T> set(context: Context, key: PrefKey<T>, value: T) {
         prefs(context).edit().put(key, value).apply()
-        if (key === ENABLED) _enabled.value = value as Boolean
+
         if (key === SCENES) _scenes.value = value as Boolean
         _changes.value++
         if (key === MUSIC_LIGHTS || key === MAP_MUSIC) {

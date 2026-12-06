@@ -579,9 +579,10 @@ internal fun MediaMapStageOverlay(modifier: Modifier = Modifier) {
                 onClick = { controlsVisible = true },
                 color = Color(0x8808080B),
                 shape = DashShape.Pill,
+                // top centre: top right is the map's own search button
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 10.dp, end = 10.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp)
                     .border(1.dp, Color(0x44FF1A12), DashShape.Pill)
             ) {
                 Text(
@@ -598,7 +599,7 @@ internal fun MediaMapStageOverlay(modifier: Modifier = Modifier) {
             visible = controlsVisible,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(260)),
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp)
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
         ) {
             StageQuickControls(
                 mode = mode,

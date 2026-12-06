@@ -79,19 +79,10 @@ internal fun AstraDriveSettingsPane() {
     // re-read on every change so the controls show what is stored
     val tick by AstraDrive.changes.collectAsState()
     val p = remember(tick) { AstraDrive.prefs(context) }
-    val on by AstraDrive.enabled.collectAsState()
 
     DSection("Navigation map")
-    DCard {
-        SettingsToggle(
-            Icons.Filled.Navigation, "Astra Drive (3D navigation)",
-            if (on) "The map tile shows the 3D navigation: your Astra close-up behind the route, the destination building in red " +
-                "with its house number, lane arrows, traffic lights and the Flitsmeister / Waze reports. Search a place in the tile to drive there."
-            else "Off: the map tile shows the flat MapLibre map, as before.",
-            on
-        ) { AstraDrive.set(context, AstraDrive.ENABLED, it) }
-    }
-
+    // Astra Drive is the only map (the flat MapLibre map is gone from the tile, the media stage and
+    // the GTA circle), so there is no switch for it any more.
     DCard {
         SettingsToggle(
             Icons.Filled.Movie, "Doors, belt & engine off as scenes",
