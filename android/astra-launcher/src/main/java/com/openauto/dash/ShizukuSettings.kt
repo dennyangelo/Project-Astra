@@ -78,7 +78,7 @@ internal fun ShizukuDialog(onDismiss: () -> Unit) {
     val state by ShizukuShell.state.collectAsState()
     val tap = rememberTapFeedback()
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.shizuku_title), color = DashColors.TextPrimary) },

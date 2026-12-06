@@ -329,7 +329,7 @@ class CarMediaController(private val context: Context) {
             hasMedia = metadata != null || title.isNotBlank(),
             durationMs = durationMs,
             // The unit's Bluetooth app names the track but has no cover: the phone's, where it sent one.
-            artwork = artworkFor(track, metadata?.artwork())
+            artwork = artworkFor(track, metadata?.artwork() ?: metadata?.artworkFromUri())
                 ?: HeadUnitMedia.phone?.art?.takeIf { controller.packageName == HeadUnitMedia.BT_PACKAGE },
             station = station,
             packageName = controller.packageName
@@ -511,6 +511,17 @@ class CarMediaController(private val context: Context) {
         val scale = maxPx.toFloat() / maxOf(width, height)
         Bitmap.createScaledBitmap(this, (width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1), true)
     }.getOrDefault(this)
+
+    /**
+     * The cover where the app only names it (YouTube Music, Spotify, a browser, a cast): its
+     * content:// or https:// URI, loaded once in the background; when it is there the tile is
+     * drawn again with it.
+     */
+    private fun MediaMetadata.artworkFromUri(): Bitmap? {
+        val uri = listOf(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+            .firstNotNullOfOrNull { getString(it)?.takeIf(String::isNotBlank) } ?: return null
+        return ArtUris.get(context, uri) { main.post { publish(activeController) } }
+    }
 
     /** First available artwork bitmap from the session metadata, if any. */
     private fun MediaMetadata.artwork(): Bitmap? =

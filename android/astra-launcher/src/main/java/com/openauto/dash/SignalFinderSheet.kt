@@ -226,7 +226,7 @@ private fun CameraPicker(onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { cameras = withContext(Dispatchers.IO) { cameraList(context) } }
     val chosen by LearnedSignals.cameraId.collectAsState()
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.signals_camera), color = DashColors.TextPrimary) },

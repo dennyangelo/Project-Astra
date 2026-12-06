@@ -70,6 +70,11 @@ import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
 import com.openauto.dash.link.ActionResult
 import com.openauto.dash.link.ConversationLine
 import com.openauto.dash.link.PairingOffer
@@ -156,7 +161,7 @@ internal fun PhoneMessageSheet(item: NotifItem, onDismiss: () -> Unit) {
     val spoken = spokenMessage(item)
 
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = {
@@ -336,6 +341,7 @@ internal fun PhonePane() {
     if (pickingGoogle) {
         val accounts = remember { CarSyncConfig.googleAccountsOnUnit(context) }
         AlertDialog(
+            modifier = Modifier.astraDialogFrame(),
             onDismissRequest = { pickingGoogle = false },
             containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("YouTube account ($activeProfile)", color = MaterialTheme.colorScheme.onSurface) },
@@ -536,7 +542,7 @@ internal fun PhonePairingDialog(onDismiss: () -> Unit) {
     }
 
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { TitleWithHelp(stringResource(R.string.phone_pair_title), WikiPage.PHONE_COMPANION) },
@@ -603,19 +609,63 @@ private fun QrCaption(text: String, primary: Boolean) {
     )
 }
 
-/** A QR code, dark on white with its quiet zone, as wide as it is given. */
+/**
+ * A QR code as wide as it is given, in the Astra look and still easy to scan: rounded black
+ * modules on white with their quiet zone, the three finder eyes in deep Astra red, and around
+ * it a red frame with scanner corners.
+ */
 @Composable
 internal fun QrCode(text: String, modifier: Modifier = Modifier) {
     val matrix = remember(text) {
         QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 2))
     }
-    Canvas(modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(Color.White)) {
-        val cells = matrix.width
-        val cell = size.minDimension / cells
-        for (y in 0 until cells) {
-            for (x in 0 until cells) {
-                // A hair over one cell so neighbouring squares leave no seams.
-                if (matrix[x, y]) drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
+    val accent = DashColors.Accent
+    Box(
+        modifier
+            .aspectRatio(1f)
+            .drawBehind {
+                // scanner corners just outside the card, and a soft red glow behind it
+                drawRoundRect(
+                    Brush.radialGradient(listOf(accent.copy(alpha = 0.28f), Color.Transparent), radius = size.maxDimension * 0.75f),
+                    cornerRadius = CornerRadius(22.dp.toPx()),
+                )
+                val l = size.minDimension * 0.16f
+                val w = 3.dp.toPx()
+                val o = w / 2
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(o, l); lineTo(o, o); lineTo(l, o)
+                    moveTo(size.width - l, o); lineTo(size.width - o, o); lineTo(size.width - o, l)
+                    moveTo(size.width - o, size.height - l); lineTo(size.width - o, size.height - o); lineTo(size.width - l, size.height - o)
+                    moveTo(l, size.height - o); lineTo(o, size.height - o); lineTo(o, size.height - l)
+                }
+                drawPath(path, accent, style = androidx.compose.ui.graphics.drawscope.Stroke(width = w, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            }
+            .padding(10.dp)
+    ) {
+        Canvas(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(Color.White)) {
+            val cells = matrix.width
+            val cell = size.minDimension / cells
+            val margin = 2
+            val inner = cells - 2 * margin
+            val far = inner - 7 until inner
+            fun eye(x: Int, y: Int): Boolean {
+                val ix = x - margin; val iy = y - margin
+                return (ix in 0..6 && iy in 0..6) || (ix in far && iy in 0..6) || (ix in 0..6 && iy in far)
+            }
+            val dot = CornerRadius(cell * 0.38f)
+            for (y in 0 until cells) {
+                for (x in 0 until cells) {
+                    if (!matrix[x, y] || eye(x, y)) continue
+                    drawRoundRect(Color.Black, Offset(x * cell + cell * 0.06f, y * cell + cell * 0.06f), Size(cell * 0.88f, cell * 0.88f), dot)
+                }
+            }
+            // the finder eyes: a rounded ring and a rounded centre, in a red dark enough for any camera
+            val eyeRed = Color(0xFFB00F0A)
+            for ((ex, ey) in listOf(margin to margin, margin + inner - 7 to margin, margin to margin + inner - 7)) {
+                val o = Offset(ex * cell, ey * cell)
+                drawRoundRect(eyeRed, o + Offset(cell * 0.5f, cell * 0.5f), Size(cell * 6f, cell * 6f), CornerRadius(cell * 1.6f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = cell))
+                drawRoundRect(eyeRed, o + Offset(cell * 2f, cell * 2f), Size(cell * 3f, cell * 3f), CornerRadius(cell * 0.9f))
             }
         }
     }

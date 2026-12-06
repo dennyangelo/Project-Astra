@@ -191,7 +191,7 @@ internal fun ObdNotConnected(connection: ObdConnectionState, onConnect: () -> Un
 internal fun PhoneAaHelpDialog(onConnect: () -> Unit, onDismiss: () -> Unit) {
     val steps = listOf(R.string.vehicle_phone_aa_step1, R.string.vehicle_phone_aa_step2, R.string.vehicle_phone_aa_step3)
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.vehicle_phone_aa_title), color = DashColors.TextPrimary) },
@@ -387,7 +387,7 @@ internal fun ObdCard(
 @Composable
 internal fun SpeedCorrectionDialog(speedKmh: Int?, onDismiss: () -> Unit) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.vehicle_speed_fix), color = DashColors.TextPrimary) },
@@ -1046,7 +1046,7 @@ internal fun RangeFinderDialog(onDismiss: () -> Unit) {
     }
 
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.vehicle_find_range_signal), color = DashColors.TextPrimary) },
@@ -1207,7 +1207,7 @@ internal fun FuelFinderDialog(onDismiss: () -> Unit) {
     }
 
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.vehicle_find_fuel_signal), color = DashColors.TextPrimary) },
@@ -1343,7 +1343,7 @@ internal fun DevicePickerDialog(
     onOpenSettings: () -> Unit
 ) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { TitleWithHelp(stringResource(R.string.vehicle_select_adapter), WikiPage.OBD_ADAPTER) },

@@ -226,7 +226,7 @@ internal fun MyCarLookSheet(onDismiss: () -> Unit) {
 
     if (removing) {
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { removing = false },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.mycar_remove_title), color = DashColors.TextPrimary) },

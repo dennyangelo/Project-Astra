@@ -142,6 +142,7 @@ class AccessDisclosureActivity : ComponentActivity() {
         setContent {
             OpenAutoDashTheme {
                 AlertDialog(
+                    modifier = androidx.compose.ui.Modifier.astraDialogFrame(),
                     onDismissRequest = { finish() },
                     containerColor = DashColors.Card,
                     title = { Text(getString(title), color = DashColors.TextPrimary) },
@@ -165,6 +166,7 @@ class AccessDisclosureActivity : ComponentActivity() {
         setContent {
             OpenAutoDashTheme {
                 AlertDialog(
+                    modifier = androidx.compose.ui.Modifier.astraDialogFrame(),
                     onDismissRequest = { finish() },
                     containerColor = DashColors.Card,
                     title = { Text(getString(R.string.access_restricted_title), color = DashColors.TextPrimary) },

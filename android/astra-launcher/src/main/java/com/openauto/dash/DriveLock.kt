@@ -21,10 +21,10 @@ import kotlinx.coroutines.flow.map
  * stopped. Speed comes from OBD when connected, GPS otherwise.
  */
 
-/** Whether the lock is on (Settings → Advanced). On by default: a launcher for the driver's seat. */
+/** Whether the lock is on (Settings → Advanced). Off by default: the driver arranges and changes settings whenever they like. */
 object DriveLockStore {
     internal val FILE = PrefFile("drive_lock")
-    internal val ENABLED = FILE.bool("enabled", default = true)
+    internal val ENABLED = FILE.bool("enabled", default = false)
 
     fun load(context: Context): Boolean = FILE[context, ENABLED]
 

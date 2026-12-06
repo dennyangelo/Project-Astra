@@ -486,7 +486,7 @@ private fun OnMyWayDialog(onPick: (Favourite) -> Unit, onDismiss: () -> Unit) {
     val contacts = remember { OnMyWay.contacts(context) }
     val preview = remember { OnMyWay.message(context) }
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.onmyway_title), color = DashColors.TextPrimary) },

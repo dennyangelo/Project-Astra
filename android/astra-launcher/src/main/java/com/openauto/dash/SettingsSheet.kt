@@ -99,7 +99,7 @@ internal fun SettingsSheet(
 ) {
     if (!LocalSheetInPane.current) {
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = onDismiss,
             containerColor = DashColors.Card,
             title = {

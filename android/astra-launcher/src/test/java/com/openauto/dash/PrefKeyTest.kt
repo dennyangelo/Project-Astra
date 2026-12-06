@@ -114,11 +114,11 @@ class PrefKeyTest {
     @Test
     fun driveLockReadsTheSavedSetting() {
         val context = PrefsContext()
-        assertTrue("on by default", DriveLockStore.load(context))
-        context.file("drive_lock").values["enabled"] = false
-        assertFalse(DriveLockStore.load(context))
-        DriveLockStore.save(context, true)
-        assertEquals(true, context.file("drive_lock").values["enabled"])
+        assertFalse("off by default", DriveLockStore.load(context))
+        context.file("drive_lock").values["enabled"] = true
+        assertTrue(DriveLockStore.load(context))
+        DriveLockStore.save(context, false)
+        assertEquals(false, context.file("drive_lock").values["enabled"])
     }
 
     @Test

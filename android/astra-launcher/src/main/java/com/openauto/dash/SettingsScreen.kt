@@ -1701,7 +1701,7 @@ private fun PreviousVersionRow() {
     }
     releases?.let { list ->
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { releases = null },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.update_previous), color = DashColors.TextPrimary) },

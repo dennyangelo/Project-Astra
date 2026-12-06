@@ -149,7 +149,7 @@ internal fun AddSheet(
 @Composable
 internal fun PageFullDialog(other: Int?, onAddTo: (Int) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.dash_full_title), color = DashColors.TextPrimary) },
@@ -487,7 +487,7 @@ private fun AppsTab(apps: List<AppEntry>, onPickApp: (AppEntry) -> Unit, onPickW
     )
     asking?.let { app ->
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { asking = null },
             containerColor = DashColors.Card,
             title = { Text(app.label, color = DashColors.TextPrimary) },

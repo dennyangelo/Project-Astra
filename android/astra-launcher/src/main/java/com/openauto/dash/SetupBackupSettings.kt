@@ -86,7 +86,7 @@ internal fun SetupBackupRows() {
 
     pending?.let { text ->
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { pending = null },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.settings_backup_confirm_title), color = DashColors.TextPrimary) },

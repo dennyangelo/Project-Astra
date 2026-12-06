@@ -78,7 +78,7 @@ internal fun TitleWithHelp(title: String, page: WikiPage) {
 internal fun WikiHelpDialog(page: WikiPage, onDismiss: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.help_title), color = DashColors.TextPrimary) },

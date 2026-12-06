@@ -547,7 +547,7 @@ private fun AppChooserDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
         apps = withContext(Dispatchers.IO) { AppLauncher.loadApps(context) }.filter { it.packageName != context.packageName }
     }
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.second_screen_app_none), color = DashColors.TextPrimary) },
@@ -605,7 +605,7 @@ private fun SecondScreenKeysSection() {
             onDispose { SecondScreenController.keys.learning = null }
         }
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { learning = false },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.second_screen_keys_learn), color = DashColors.TextPrimary) },

@@ -331,7 +331,7 @@ private fun WidgetChooserDialog(current: ClusterSlot, simple: Boolean, onPick: (
         ClusterLayouts.KINDS.filter { it !in ClusterLayouts.PICTURES }.forEach { add(ClusterSlot(it, WidgetDesign.STANDARD)) }
     }.filter { !simple || SecondScreenRules.faceOf(it.kind) != null } // the simple display draws only the widgets it knows
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.second_screen_widget_pick), color = DashColors.TextPrimary) },

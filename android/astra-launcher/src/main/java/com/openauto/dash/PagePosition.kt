@@ -186,7 +186,7 @@ private fun CrossGlyph(current: Int, cross: ShownCross) {
 @Composable
 internal fun PageJumpDialog(current: Int, cross: ShownCross, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.dash_position_title), color = DashColors.TextPrimary) },

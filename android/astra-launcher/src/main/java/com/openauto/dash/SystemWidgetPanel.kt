@@ -335,7 +335,7 @@ private fun SystemWidgetPickerDialog(
     onDismiss: () -> Unit
 ) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dash_choose_widget)) },
         text = {

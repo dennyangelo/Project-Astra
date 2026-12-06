@@ -70,6 +70,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -181,7 +185,7 @@ internal fun LaunchBarEditorDialog(
     var showPicker by remember { mutableStateOf(false) }
 
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.apps_launch_bar_editor_title), color = DashColors.TextPrimary) },
@@ -289,13 +293,18 @@ internal fun AppShortcutTile(
             modifier = Modifier
                 .size(64.dp * scale)
                 .clip(CircleShape)
-                .itemFill(DashColors.CardHi, CircleShape),
+                .then(if (astraLook()) Modifier.astraDisc() else Modifier.itemFill(DashColors.CardHi, CircleShape)),
             contentAlignment = Alignment.Center
         ) {
             if (app != null) {
                 AppIcon(icon = app.icon, size = (if (DashColors.Bare) 56.dp else 44.dp) * scale)
             } else {
-                Icon(Icons.Filled.Apps, contentDescription = null, tint = DashColors.Muted, modifier = Modifier.size(30.dp * scale))
+                // not installed here (yet): its first letter, in the Astra red, instead of a grey grid
+                val name = packageName.substringAfterLast('.')
+                Text(
+                    name.take(1).uppercase(), color = DashColors.Accent, fontWeight = FontWeight.Bold,
+                    fontSize = (26 * scale).sp,
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -411,7 +420,7 @@ internal fun AppPickerDialog(
     neutral: (@Composable () -> Unit)? = null
 ) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(title, color = DashColors.TextPrimary) },
@@ -826,7 +835,7 @@ private fun FolderDialog(
     var name by remember { mutableStateOf(initialName) }
     var picked by remember { mutableStateOf(initialApps) }
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(title, color = DashColors.TextPrimary) },
@@ -955,7 +964,7 @@ private fun FolderMoveDialog(
     onDismiss: () -> Unit
 ) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.apps_move_to_folder, app.label), color = DashColors.TextPrimary) },
@@ -1044,14 +1053,60 @@ private object IconBitmaps {
     }
 }
 
-/** Renders an installed app's launcher [Drawable] as a Compose image. */
+/** Renders an installed app's launcher [Drawable] as a Compose image (in Astra red with [AstraIcons] on). */
 @Composable
 internal fun AppIcon(icon: Drawable, size: androidx.compose.ui.unit.Dp) {
     val px = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }
     val bitmap = remember(icon, px) { IconBitmaps.get(icon, px.coerceAtLeast(1)) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val themed by AstraIcons.on(context).collectAsState()
     Image(
         bitmap = bitmap,
         contentDescription = null,
+        colorFilter = if (themed && astraLook()) AstraIcons.filter else null,
         modifier = Modifier.size(size)
+    )
+}
+
+/**
+ * Astra's own icon look: every app icon in the shades of Astra red (its light parts a warm
+ * near-white red, its dark parts deep red), so the drawer, the bar and the shortcuts read as one
+ * set on OLED black. On by default with the Astra look; Settings → Astra can turn it off.
+ */
+internal object AstraIcons {
+    private val FILE = PrefFile("astra_icons")
+    private val ON = FILE.bool("themed", default = true)
+    private var flow: kotlinx.coroutines.flow.MutableStateFlow<Boolean>? = null
+
+    fun on(context: android.content.Context): kotlinx.coroutines.flow.StateFlow<Boolean> =
+        flow ?: kotlinx.coroutines.flow.MutableStateFlow(FILE[context.applicationContext, ON]).also { flow = it }
+
+    fun set(context: android.content.Context, value: Boolean) {
+        FILE[context.applicationContext, ON] = value
+        (on(context) as kotlinx.coroutines.flow.MutableStateFlow).value = value
+    }
+
+    /** Luminance to a red ramp: black → #280000, white → #FF4C42 (Astra red, lit). */
+    val filter: androidx.compose.ui.graphics.ColorFilter = run {
+        val l = floatArrayOf(0.299f, 0.587f, 0.114f)
+        fun row(k: Float, off: Float) = floatArrayOf(l[0] * k, l[1] * k, l[2] * k, 0f, off)
+        androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+            androidx.compose.ui.graphics.ColorMatrix(
+                row(0.84f, 40f) + row(0.30f, 0f) + row(0.26f, 0f) + floatArrayOf(0f, 0f, 0f, 1f, 0f),
+            ),
+        )
+    }
+}
+
+/** An app's disc in the Astra look: black, a faint red sheen at the top, a red rim. */
+internal fun Modifier.astraDisc(): Modifier = this.drawBehind {
+    drawCircle(Color(0xFF050303))
+    drawCircle(
+        Brush.verticalGradient(listOf(Color(0x40FF1A12), Color.Transparent), startY = 0f, endY = size.height * 0.7f),
+    )
+    drawCircle(
+        Brush.verticalGradient(listOf(Color(0xA6FF1A12), Color(0x26FF1A12))),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+        radius = size.minDimension / 2f - 0.5.dp.toPx(),
     )
 }

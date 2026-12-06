@@ -2331,7 +2331,7 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
     updatePrompt?.let { ready ->
         ParkedOnly { updatePrompt = null }
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { updatePrompt = null },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.dash_update_ready_title), color = DashColors.TextPrimary) },
@@ -2360,7 +2360,7 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
     CrashOffer()
     layoutNotice?.let { notice ->
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { layoutNotice = null },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.dash_notice_title), color = DashColors.TextPrimary) },
@@ -2413,7 +2413,7 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
 
     if (offerCarTiles) {
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { offerCarTiles = false },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.setup_car_tiles_title), color = DashColors.TextPrimary) },
@@ -2445,7 +2445,7 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
 
     if (showSplitEnable) {
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { showSplitEnable = false },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.dash_enable_split_title), color = DashColors.TextPrimary) },
@@ -2483,7 +2483,7 @@ fun AutomotiveDashboard(inSplitMode: Boolean = false) {
 
     if (showSystemDialog) {
         AlertDialog(
-            modifier = Modifier.keepClearOfWindows(),
+            modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
             onDismissRequest = { if (!systemBusy) showSystemDialog = false },
             containerColor = DashColors.Card,
             title = { Text(stringResource(R.string.dash_system_app_title), color = DashColors.TextPrimary) },
@@ -2622,7 +2622,7 @@ private class Snapshot(val pages: List<List<DashboardItem>>, val tabs: List<Canv
 @Composable
 private fun RemoveDashboardDialog(name: String, canTakeOut: Boolean, onEmpty: () -> Unit, onTakeOut: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(stringResource(R.string.dash_remove_dashboard_title, name), color = DashColors.TextPrimary) },
@@ -2702,7 +2702,7 @@ private fun DockSplit(
 @Composable
 internal fun ConfirmDialog(title: String, body: String, action: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
-        modifier = Modifier.keepClearOfWindows(),
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,
         title = { Text(title, color = DashColors.TextPrimary) },

@@ -125,6 +125,8 @@ internal val Tabular = TextStyle(fontFeatureSettings = "tnum")
  */
 @Composable
 internal fun canvasGlass(shape: Shape = GlassShape): Modifier {
+    // Astra red on OLED black: the same panel as every card (DashComponents.astraPanel)
+    if (astraLook() && shape is RoundedCornerShape) return astraPanel(shape)
     val plain = DashColors.Effects == DashEffects.NONE
     val fill = DashColors.Card.let { if (plain) it.copy(alpha = 1f) else it }
     val rim = DashColors.Line
@@ -327,16 +329,25 @@ private fun RailButton(
     onClick: () -> Unit
 ) {
     val tap = rememberTapFeedback()
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val accent = DashColors.Accent
+    // the chosen one lights up: a red glow behind it and a bright rim; the rest a dark disc, a faint rim
+    val lit by androidx.compose.animation.core.animateFloatAsState(if (active) 1f else 0f, androidx.compose.animation.core.tween(280), label = "rail")
     Box(
         modifier = Modifier
             .size(64.dp)
+            .pressScale(press)
             .clip(CircleShape)
-            .background(if (active) DashColors.Accent.copy(alpha = 0.18f) else DashColors.CardHi)
-            .clickable(role = Role.Button, onClickLabel = description) { tap(); onClick() }
+            .drawBehind {
+                drawCircle(DashColors.CardHi)
+                if (lit > 0f) drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.55f * lit), accent.copy(alpha = 0.10f * lit), Color.Transparent)))
+            }
+            .border(1.dp, if (active) accent.copy(alpha = 0.85f) else DashColors.Line, CircleShape)
+            .clickable(press, androidx.compose.material3.ripple(color = accent), role = Role.Button, onClickLabel = description) { tap(); onClick() }
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = if (active) DashColors.Accent else tint, modifier = Modifier.size(28.dp))
+        Icon(icon, contentDescription = null, tint = if (active) Color.White else tint, modifier = Modifier.size(28.dp))
         if (dot != null) {
             Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp).size(10.dp).clip(CircleShape).background(dot))
         }

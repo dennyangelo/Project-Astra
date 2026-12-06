@@ -562,7 +562,7 @@ private fun AlertStyleDialog(kind: AlertKind, onDismiss: () -> Unit) {
     DisposableEffect(Unit) { onDispose { AlertPreview.stop() } }
 
     AlertDialog(
-        modifier = Modifier.widthIn(max = 760.dp).keepClearOfWindows(),
+        modifier = Modifier.widthIn(max = 760.dp).keepClearOfWindows().astraDialogFrame(),
         properties = DialogProperties(usePlatformDefaultWidth = false),
         onDismissRequest = onDismiss,
         containerColor = DashColors.Card,

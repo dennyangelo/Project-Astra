@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -213,6 +214,8 @@ internal fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit
         Box(modifier = modifier) { content() }
     } else if (DashColors.Glass) {
         Box(modifier = modifier.then(glassPanel(shape))) { content() }
+    } else if (astraLook()) {
+        Box(modifier = modifier.then(astraPanel(shape))) { content() }
     } else {
         Surface(
             modifier = modifier,
@@ -230,6 +233,10 @@ internal fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit
  */
 @Composable
 internal fun SolidCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    if (astraLook()) {
+        Box(modifier = modifier.then(astraPanel(DashShape.Large, opaque = true))) { content() }
+        return
+    }
     Surface(
         modifier = modifier,
         color = DashColors.Card.copy(alpha = 1f),
@@ -246,6 +253,62 @@ internal fun SolidCard(modifier: Modifier = Modifier, content: @Composable () ->
 internal fun Modifier.itemFill(fill: Color, shape: Shape, rim: Color? = DashColors.Line): Modifier =
     if (DashColors.Bare) this
     else background(fill, shape).then(if (rim != null) Modifier.border(1.dp, rim, shape) else Modifier)
+
+/** A dialog in the Astra look: its rim in Astra red, bright at the top and fading down (dialogs are 28 dp round). */
+@Composable
+internal fun Modifier.astraDialogFrame(): Modifier =
+    if (!astraLook()) this
+    else this.border(
+        1.dp,
+        Brush.verticalGradient(listOf(DashColors.Accent.copy(alpha = 0.7f), DashColors.Accent.copy(alpha = 0.14f))),
+        RoundedCornerShape(28.dp),
+    )
+
+/** The Astra look: a dark solid theme with a coloured rim (Astra red, OLED black). */
+internal fun astraLook(): Boolean = !DashColors.Light && !DashColors.Glass && !DashColors.Bare && DashColors.Line.alpha > 0f
+
+/**
+ * Astra panel, the same as the nav page's cards: OLED black with a deep red sheen from the top,
+ * a red rim that fades towards the bottom, and a thin glowing highlight on the top edge.
+ */
+@Composable
+internal fun astraPanel(shape: RoundedCornerShape, opaque: Boolean = false): Modifier {
+    val accent = DashColors.Accent
+    val card = DashColors.Card.copy(alpha = 1f)
+    return Modifier
+        .clip(shape)
+        .drawWithCache {
+            val fill = Brush.verticalGradient(
+                0f to lerpColor(card, accent, 0.07f),
+                0.35f to card,
+                1f to if (opaque) card else Color.Black,
+            )
+            val sheen = Brush.radialGradient(
+                listOf(accent.copy(alpha = 0.10f), Color.Transparent),
+                center = Offset(size.width * 0.5f, 0f), radius = size.maxDimension * 0.55f,
+            )
+            val rim = Brush.verticalGradient(
+                listOf(accent.copy(alpha = 0.55f), accent.copy(alpha = 0.16f), accent.copy(alpha = 0.08f)),
+            )
+            val inset = size.width * 0.16f
+            val highlight = Brush.horizontalGradient(
+                listOf(Color.Transparent, accent.copy(alpha = 0.95f), Color.Transparent),
+                startX = inset, endX = size.width - inset,
+            )
+            val outline = shape.createOutline(size, layoutDirection, this)
+            val stroke = 1.dp.toPx()
+            onDrawWithContent {
+                drawRect(fill)
+                drawRect(sheen)
+                drawContent()
+                drawOutline(outline, rim, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke * 2))
+                drawLine(highlight, Offset(inset, stroke), Offset(size.width - inset, stroke), strokeWidth = stroke * 1.5f)
+            }
+        }
+}
+
+private fun lerpColor(a: Color, b: Color, t: Float): Color =
+    Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t, 1f)
 
 /**
  * Glass surface: translucent white->accent gradient fill, hairline border and a

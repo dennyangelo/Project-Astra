@@ -146,8 +146,12 @@ internal fun MediaCard(
                             )
                         }
                         .clip(artShape)
-                        .background(Brush.linearGradient(listOf(accent, accent2)))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), artShape)
+                        // no cover: the Astra look's black tile with a red rim and a red note, not a block of red
+                        .background(
+                            if (art == null && astraLook()) Brush.verticalGradient(listOf(Color(0xFF1A0605), Color(0xFF050303)))
+                            else Brush.linearGradient(listOf(accent, accent2))
+                        )
+                        .border(1.dp, if (astraLook()) accent.copy(alpha = if (art == null) 0.6f else 0.35f) else Color.White.copy(alpha = 0.22f), artShape)
                         .clickable {
                             if (hasAccess) MediaMapStage.openMediaStage(context)
                             else CarMediaController.openNotificationAccessSettings(context)
@@ -165,7 +169,7 @@ internal fun MediaCard(
                         Icon(
                             imageVector = Icons.Filled.MusicNote,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.92f),
+                            tint = if (astraLook()) accent else Color.White.copy(alpha = 0.92f),
                             modifier = Modifier.size(42.dp)
                         )
                     }
