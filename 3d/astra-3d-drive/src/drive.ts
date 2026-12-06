@@ -326,8 +326,16 @@ function addOwnLayers(): void {
   map.addSource('reports', { type: 'geojson', data: emptyFc() });
   map.addLayer({ id: 'reports-dot', type: 'circle', source: 'reports',
     paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 4, 19, 14], 'circle-color': ['get', 'color'], 'circle-opacity': 0.9, 'circle-stroke-width': 2, 'circle-stroke-color': '#000' } });
+  addReportIcons();
+  // the icon of what was reported (as announced), standing over its ring, always on top
+  map.addLayer({ id: 'reports-icon', type: 'symbol', source: 'reports',
+    layout: {
+      'icon-image': ['concat', 'rep-', ['get', 'kind']], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      'icon-anchor': 'bottom', 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 11, 0.45, 16, 0.75, 20, 1],
+    } });
   map.addLayer({ id: 'reports-label', type: 'symbol', source: 'reports', minzoom: 14,
-    layout: { 'text-field': ['get', 'label'], 'text-size': 13, 'text-offset': [0, 1.6], 'text-font': ['Noto Sans Bold'] },
+    layout: { 'text-field': ['get', 'label'], 'text-size': 13, 'text-offset': [0, 0.6], 'text-anchor': 'top', 'text-font': ['Noto Sans Bold'] },
     paint: { 'text-color': '#ffffff', 'text-halo-color': '#000', 'text-halo-width': 1.6 } });
 
   // the veil: fades the map to black around the car (the car layer draws over it) for a scene
@@ -835,27 +843,43 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
   destFound = false;
   (map.getSource('dest-building') as GeoJSONSource).setData(emptyFc());
   if (destPlate) { car.remove(destPlate); destPlate = null; }
-  // 3-Stage GTA V Switch Camera:
-  // 1) Pull straight up above the car (top-down, hide 3D buildings so panning runs at 60fps & loads tiles cleanly)
-  // 2) Pan across the high-altitude map to destination (tiles stream in during transit)
-  // 3) Restore 3D buildings, zoom smoothly onto destination building + orbit once to inspect
+  // the tiles at the destination start coming in now, while the camera is still on its way
+  prefetchAround(p, 1);
+  // GTA-style switch camera: up above the car, across at a height that shows both ends (few,
+  // coarse tiles, whatever the distance), down onto the building, one slow turn around it.
+  // Buildings are off while high up: the flight stays at frame rate.
   flying = true;
   setView('destination');
   const startPos = car.pos ?? ([map.getCenter().lng, map.getCenter().lat] as LngLat);
   const hopDistM = distanceM(startPos, p);
   if (hopDistM > 350) {
     map.setLayoutProperty('astra-buildings', 'visibility', 'none');
-    await flyTo({ center: startPos, zoom: 14.8, pitch: 0, bearing: map.getBearing(), duration: 620 });
-    await flyTo({ center: p, zoom: 14.0, pitch: 12, bearing: bearingDeg(startPos, p), duration: Math.min(1400, 650 + Math.round(hopDistM * 0.25)) });
-    await tilesReady(800);
+    // the height that has both ends on screen, never closer than 14.5 (a short hop) nor
+    // further out than 9 (across the country)
+    const fit = map.cameraForBounds([startPos, p] as any, { padding: 90 })?.zoom ?? 13;
+    const high = Math.max(9, Math.min(14.5, fit - 0.2));
+    const up = 520 + Math.min(500, hopDistM / 60);
+    await flyTo({ center: startPos, zoom: high, pitch: 0, bearing: 0, duration: up });
+    // across: a straight glide (flyTo would zoom out again mid-way and ask for more tiles)
+    await easeCam({ center: p, zoom: high, pitch: 0, bearing: 0, duration: Math.min(1300, 600 + hopDistM / 40) });
+    await flyTo({ center: p, zoom: Math.max(high, 15.2), pitch: 20, bearing: bearingDeg(startPos, p), duration: 700 });
+    await tilesReady(1200);
     map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
   }
-  await flyTo({ center: p, zoom: 18.2, pitch: 62, bearing: (map.getBearing() + 40) % 360, duration: 900 });
-  await new Promise((r) => map.once('idle', r));
+  await flyTo({ center: p, zoom: 18.2, pitch: 62, bearing: (map.getBearing() + 40) % 360, duration: 1000 });
+  // the page repaints every frame, so 'idle' can be a long wait: at most a second for the building
+  await tilesReady(1000);
   highlightBuilding(p, housenumber);
   await flyTo({ center: p, zoom: 18.4, pitch: 66, bearing: (map.getBearing() + 68) % 360, duration: 2300 });
   flying = false;
   setView('follow');
+}
+
+function easeCam(opts: maplibregl.EaseToOptions & { duration: number }): Promise<void> {
+  return new Promise((resolve) => {
+    map.easeTo({ ...opts, essential: true, easing: easeInOutCubic });
+    map.once('moveend', () => resolve());
+  });
 }
 
 function flyTo(opts: maplibregl.FlyToOptions & { duration: number }): Promise<void> {
@@ -1000,6 +1024,41 @@ const REPORT_COLORS: Record<string, string> = {
 };
 let reportObjs: THREE.Group[] = [];
 
+/** What each report shows: the same as the announcement says. */
+const REPORT_GLYPHS: Record<string, string> = {
+  police: '\u{1F46E}', mobile_camera: '\u{1F4F8}', fixed_camera: '\u{1F4F7}', section: '\u{23F1}\u{FE0F}', red_light: '\u{1F6A6}',
+  accident: '\u{1F4A5}', hazard: '\u{26A0}\u{FE0F}', roadworks: '\u{1F6A7}', jam: '\u{1F697}', closure: '\u{26D4}',
+  emergency: '\u{1F691}', wrong_way: '\u{1F6AB}',
+};
+
+/** One badge per kind, drawn once: a pin in the report's colour with its sign in it. */
+function addReportIcons(): void {
+  const px = 2;
+  for (const [kind, glyph] of Object.entries(REPORT_GLYPHS)) {
+    const id = 'rep-' + kind;
+    if (map.hasImage(id)) continue;
+    const w = 64 * px, h = 80 * px;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d')!;
+    const color = REPORT_COLORS[kind] ?? '#ff4d2e';
+    const r = 28 * px, cx = w / 2, cy = 32 * px;
+    // pin: round head with a point to the road
+    g.shadowColor = color; g.shadowBlur = 14 * px;
+    g.beginPath();
+    g.moveTo(cx - 10 * px, cy + r - 6 * px); g.lineTo(cx, h - 2 * px); g.lineTo(cx + 10 * px, cy + r - 6 * px);
+    g.arc(cx, cy, r, Math.PI * 0.62, Math.PI * 2.38, false);
+    g.closePath();
+    g.fillStyle = '#0a0606'; g.fill();
+    g.shadowBlur = 0;
+    g.lineWidth = 4 * px; g.strokeStyle = color; g.stroke();
+    g.beginPath(); g.arc(cx, cy, r - 7 * px, 0, Math.PI * 2); g.fillStyle = color; g.globalAlpha = 0.22; g.fill(); g.globalAlpha = 1;
+    g.font = `${30 * px}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(glyph, cx, cy + 2 * px);
+    map.addImage(id, g.getImageData(0, 0, w, h), { pixelRatio: px });
+  }
+}
+
 function setReports(list: { lat: number; lon: number; kind: string; label?: string }[]): void {
   for (const o of reportObjs) car.remove(o);
   reportObjs = [];
@@ -1007,7 +1066,8 @@ function setReports(list: { lat: number; lon: number; kind: string; label?: stri
   if (prefs.showReports) {
     for (const r of list) {
       const color = REPORT_COLORS[r.kind] ?? '#ff4d2e';
-      features.push({ type: 'Feature', properties: { color, label: r.label ?? '' }, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } });
+      const kind = REPORT_GLYPHS[r.kind] ? r.kind : 'hazard';
+      features.push({ type: 'Feature', properties: { color, kind, label: r.label ?? '' }, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } });
       const m = reportMarker(color);
       car.placeAt(m, [r.lon, r.lat], 0);
       reportObjs.push(m);

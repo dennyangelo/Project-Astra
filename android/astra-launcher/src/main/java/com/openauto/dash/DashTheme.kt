@@ -219,7 +219,7 @@ enum class DashBarStyle { STANDARD, CLUSTER }
 internal val AmberNight = Color(0xFFF2A33A)
 internal val AmberDay = Color(0xFFB86E0E)
 /** Astra's warning red: a shade warmer than its critical #FF1A12, so the two still tell apart. */
-internal val AstraWarm = Color(0xFFFF4D2E)
+internal val AstraWarm = Color(0xFFFF5C20)
 
 // Astra red automotive: OLED black, Astra red #FF1A12 with a strong LED glow, a faint red rim on cards.
 private val AutoDarkPalette = DashPalette(
