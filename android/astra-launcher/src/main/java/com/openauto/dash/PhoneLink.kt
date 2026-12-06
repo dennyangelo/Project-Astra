@@ -560,6 +560,11 @@ object PhoneLink {
                             }
                             sock.soTimeout = READ_TIMEOUT_MS
                             val addr = sock.inetAddress
+                            if (!admits(sessionPhoneId, session != null, phone.id, isPend)) {
+                                note("${addr?.hostAddress}: ${phone.name.ifBlank { "another phone" }} turned away: a phone is already linked")
+                                link.close()
+                                break
+                            }
                             if (addr != null) {
                                 linked = true
                                 lastLanPeer = addr
@@ -582,6 +587,17 @@ object PhoneLink {
     }
 
     @Volatile private var lastLanPeer: InetAddress? = null
+
+    /** The phone whose link is up: while it is, no other phone takes the car over (one phone at a time). */
+    @Volatile private var sessionPhoneId: String? = null
+
+    /**
+     * One phone at a time: with a link up, another paired phone that comes in is turned away
+     * instead of kicking the driver's phone off. The same phone coming back (a new socket after a
+     * drop) and a pairing the driver started on the unit just now still go through.
+     */
+    internal fun admits(upPhoneId: String?, linkUp: Boolean, incomingId: String, isPairing: Boolean): Boolean =
+        !linkUp || upPhoneId == null || upPhoneId == incomingId || isPairing
 
     private fun activePendingOffer(nowMs: Long = SystemClock.elapsedRealtime()): PairingOffer? {
         _pending.value?.let { return it }
@@ -1225,6 +1241,7 @@ object PhoneLink {
         if (!link.sendOrClose(Hello(unitName(context), BuildConfig.VERSION_NAME))) return
         sessionOverBluetooth = gateway == null
         session = link
+        sessionPhoneId = phone.id
         linksOpened.incrementAndGet()
         // Each link's start and end go in the unit log, with why it ended: the drops testers see (issue #118)
         // left nothing there, the system log's lines of this class being filtered out of the report.
@@ -1315,7 +1332,7 @@ object PhoneLink {
             mediaStatus.cancel()
             carSimSync.cancel()
             link.close()
-            if (session === link) session = null
+            if (session === link) { session = null; sessionPhoneId = null }
             NotificationFeed.phoneClear()
             _call.value = null
             phoneDials = false
