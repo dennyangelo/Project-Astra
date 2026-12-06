@@ -336,6 +336,8 @@ open class MainActivity : ComponentActivity() {
                         AutomotiveDashboard(inSplitMode = inMultiWindow.value && isNarrowPane(config.screenWidthDp, config.screenHeightDp))
                         SafeModeBanner(Modifier.align(Alignment.TopCenter))
                         MediaMapStageOverlay(Modifier.fillMaxSize())
+                        // YouTube or YouTube Music: asked when both want to play
+                        MediaChoiceOverlay(Modifier.fillMaxSize())
                         // The steering wheel's dashboard buttons move this screen, with a second one to switch to.
                         ScreenFocusMark(screen = 1)
                     }

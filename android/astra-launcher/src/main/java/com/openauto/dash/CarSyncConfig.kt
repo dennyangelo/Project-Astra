@@ -153,7 +153,8 @@ object CarSyncConfig {
         }
     }
 
-    fun handleOpenMedia(context: Context, msg: OpenMedia) {
+    /** [chosen]: the driver already picked this app over the other one playing (MediaChoice). */
+    fun handleOpenMedia(context: Context, msg: OpenMedia, chosen: Boolean = false) {
         val app = msg.app.lowercase()
         if (app.startsWith("control_")) {
             val media = CarMediaController.shared(context)
@@ -191,11 +192,13 @@ object CarSyncConfig {
 
         val key = "$app|$query|${msg.url}"
         val now = System.currentTimeMillis()
-        if (key == lastMediaKey && now - lastMediaAt < 4_000L) return
+        if (!chosen && key == lastMediaKey && now - lastMediaAt < 4_000L) return
         lastMediaKey = key
         lastMediaAt = now
 
         val targetPkg = if (isYtMusic) YTM_PKG else YT_PKG
+        // YouTube while YouTube Music plays (or the other way round): ask first, never both at once
+        if (!chosen && !MediaChoice.mayStart(context, targetPkg) { handleOpenMedia(context, msg, chosen = true) }) return
         // This very video is on the screen already, in the app this unit opened with it: opening
         // it again would restart it, buffer it again and take seconds. Put that player where the
         // phone is instead, and start it when it was paused: the cast then feels like one player.

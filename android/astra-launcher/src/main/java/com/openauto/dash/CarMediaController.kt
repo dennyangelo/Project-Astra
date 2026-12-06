@@ -226,6 +226,8 @@ class CarMediaController(private val context: Context) {
     private fun selectActive() {
         val views = boundControllers.map { it.view() }
         pick.observe(views)
+        // YouTube and YouTube Music never play over each other: the second one waits for a choice
+        MediaChoice.observe(context, views)
         val chosen = pick.pick(views, activeController?.sessionToken, rememberedPackage ?: getLastMediaPackage(context))
         val next = chosen?.let { v -> boundControllers.firstOrNull { it.sessionToken == v.key } }
         if (next?.sessionToken != activeController?.sessionToken) {
@@ -698,6 +700,10 @@ class CarMediaController(private val context: Context) {
             base.coerceAtLeast(0L)
         }
     }
+
+    /** Whether [packageName]'s own session says it is playing right now. */
+    fun isPlaying(packageName: String?): Boolean =
+        controllerFor(packageName)?.heardPlayback()?.state == PlaybackState.STATE_PLAYING
 
     /** Sends a direct transport command (play, pause, seek, next, prev) to [packageName]'s session. */
     fun controlPackage(packageName: String?, action: String, positionMs: Long = 0L): Boolean {
