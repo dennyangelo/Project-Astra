@@ -59,3 +59,6 @@ auto/.gradle/
 auto/app/build/
 # firmware binaries patched from the unit: kept in Project Astra_Magisk_Modules, not published
 unit/magisk/**/system/framework/*.jar
+
+# private project notes: kept locally, not on GitHub
+docs/project/
