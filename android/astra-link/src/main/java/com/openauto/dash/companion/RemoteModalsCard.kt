@@ -283,7 +283,7 @@ internal fun RemoteModalsCard(modifier: Modifier = Modifier) {
                         color = CompanionColors.Text
                     )
                     Text(
-                        "Neon, muziek, dag/nacht & auto-grootte",
+                        "Neon, Ad Astra, dag/nacht & auto-grootte",
                         style = MaterialTheme.typography.bodySmall,
                         color = CompanionColors.Muted
                     )
@@ -302,8 +302,19 @@ internal fun RemoteModalsCard(modifier: Modifier = Modifier) {
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                SimSliderRow("Muziek straten", "${(sim.mapMusic * 100).roundToInt()}%", sim.mapMusic, 0f..1f) { v ->
-                    sendSim { it.copy(mapMusic = v) }
+                // Ad Astra: the sky over the map opens into space while music plays loud enough
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SelectPill("Ad Astra", sim.adAstra == true) {
+                        sendSim { it.copy(adAstra = it.adAstra != true) }
+                    }
+                }
+                if (sim.adAstra == true) {
+                    val sens = sim.adAstraSens ?: 0.5f
+                    SimSliderRow(
+                        "Muziekdetectie",
+                        when { sens < 0.25f -> "Alleen hard"; sens > 0.75f -> "Ook zacht"; else -> "${(sens * 100).roundToInt()}%" },
+                        sens, 0f..1f
+                    ) { v -> sendSim { it.copy(adAstraSens = v) } }
                 }
                 SimSliderRow("Muziek autolicht", "${(sim.musicLights * 100).roundToInt()}%", sim.musicLights, 0f..1f) { v ->
                     sendSim { it.copy(musicLights = v) }

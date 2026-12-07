@@ -787,7 +787,8 @@ internal object AstraDrive {
      */
     private class Beat {
         private var viz: Visualizer? = null
-        private var peak = 1f
+        private val peaks = floatArrayOf(1f, 1f, 1f)
+        private val lastBands = FloatArray(3)
         private var last = 0f
         private var loud = 0f
         private var lastLoud = 0f
@@ -819,7 +820,7 @@ internal object AstraDrive {
             viz?.let { runCatching { it.setEnabled(false); it.release() } }
             viz = null
             loud = 0f
-            if (last > 0f || lastLoud > 0f) { last = 0f; lastLoud = 0f; main.post { js("AstraDrive.music(0, 0)") } }
+            if (last > 0f || lastLoud > 0f) { last = 0f; lastLoud = 0f; main.post { js("AstraDrive.music(0, 0, 0, 0)") } }
         }
 
         private fun onFft(v: Visualizer?, fft: ByteArray, rateHz: Int) {
@@ -830,28 +831,43 @@ internal object AstraDrive {
             val target = ((mb + 6000f) / 5000f).coerceIn(0f, 1f)
             val tau = if (target > loud) 0.3f else 1.5f
             loud += (target - loud) * (1f - kotlin.math.exp(-dt / tau))
-            // bin k is at k * rate / captureSize; real/imag pairs from index 2
+            // bin k is at k * rate / captureSize; real/imag pairs from index 2. Three bands, as a
+            // visualizer shows them: the bass (40-160 Hz, the beat), the mids (300-2000 Hz) and the
+            // highs (4-11 kHz), each against its own recent peak
             val n = fft.size / 2
             val binHz = rateHz.toFloat() / fft.size
-            var e = 0f
-            var count = 0
+            val e = FloatArray(3)
+            val count = IntArray(3)
             for (k in 1 until n) {
                 val f = k * binHz
-                if (f < 40f) continue
-                if (f > 160f) break
+                val band = when {
+                    f in 40f..160f -> 0
+                    f in 300f..2000f -> 1
+                    f in 4000f..11000f -> 2
+                    else -> -1
+                }
+                if (band < 0) { if (f > 11000f) break else continue }
                 val re = fft[2 * k].toFloat()
                 val im = fft[2 * k + 1].toFloat()
-                e += re * re + im * im
-                count++
+                e[band] += re * re + im * im
+                count[band]++
             }
-            if (count == 0) return
-            val level = kotlin.math.sqrt(e / count)
-            peak = max(level, peak * 0.995f).coerceAtLeast(4f)
-            val b = ((level / peak - 0.35f) / 0.65f).coerceIn(0f, 1f)
-            if (abs(b - last) < 0.05f && abs(loud - lastLoud) < 0.02f) return
+            if (count[0] == 0) return
+            val out = FloatArray(3)
+            for (i in 0..2) {
+                if (count[i] == 0) continue
+                val level = kotlin.math.sqrt(e[i] / count[i])
+                peaks[i] = max(level, peaks[i] * 0.995f).coerceAtLeast(if (i == 0) 4f else 1.5f)
+                out[i] = ((level / peaks[i] - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            }
+            val b = out[0]
+            if (abs(b - last) < 0.05f && abs(loud - lastLoud) < 0.02f &&
+                abs(out[1] - lastBands[1]) < 0.06f && abs(out[2] - lastBands[2]) < 0.06f) return
             last = b
             lastLoud = loud
-            main.post { js("AstraDrive.music(${(b * 100).roundToInt() / 100.0}, ${(loud * 100).roundToInt() / 100.0})") }
+            lastBands[1] = out[1]; lastBands[2] = out[2]
+            val r = { x: Float -> (x * 100).roundToInt() / 100.0 }
+            main.post { js("AstraDrive.music(${r(b)}, ${r(loud)}, ${r(out[1])}, ${r(out[2])})") }
         }
     }
 }

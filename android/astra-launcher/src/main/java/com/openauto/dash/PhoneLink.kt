@@ -1599,6 +1599,8 @@ object PhoneLink {
             testDrive = TrafficTestDrive.isRunning,
             mapTheme = p[AstraDrive.MAP_THEME] ?: "astra",
             mapMusic = p[AstraDrive.MAP_MUSIC],
+            adAstra = p[AstraDrive.AD_ASTRA],
+            adAstraSens = p[AstraDrive.AD_ASTRA_SENS],
             musicLights = p[AstraDrive.MUSIC_LIGHTS],
             ambientMode = p[AstraDrive.AMBIENT_MODE] ?: "auto",
             carScale = p[AstraDrive.CAR_SCALE],
@@ -1652,6 +1654,8 @@ object PhoneLink {
             val p = AstraDrive.prefs(context)
             if ((p[AstraDrive.MAP_THEME] ?: "astra") != msg.mapTheme) AstraDrive.set(context, AstraDrive.MAP_THEME, msg.mapTheme)
             if (kotlin.math.abs(p[AstraDrive.MAP_MUSIC] - msg.mapMusic) > 0.01f) AstraDrive.set(context, AstraDrive.MAP_MUSIC, msg.mapMusic)
+            msg.adAstra?.let { if (p[AstraDrive.AD_ASTRA] != it) AstraDrive.set(context, AstraDrive.AD_ASTRA, it) }
+            msg.adAstraSens?.let { if (kotlin.math.abs(p[AstraDrive.AD_ASTRA_SENS] - it) > 0.01f) AstraDrive.set(context, AstraDrive.AD_ASTRA_SENS, it) }
             if (kotlin.math.abs(p[AstraDrive.MUSIC_LIGHTS] - msg.musicLights) > 0.01f) AstraDrive.set(context, AstraDrive.MUSIC_LIGHTS, msg.musicLights)
             if ((p[AstraDrive.AMBIENT_MODE] ?: "auto") != msg.ambientMode) AstraDrive.set(context, AstraDrive.AMBIENT_MODE, msg.ambientMode)
             if (kotlin.math.abs(p[AstraDrive.CAR_SCALE] - msg.carScale) > 0.05f) AstraDrive.set(context, AstraDrive.CAR_SCALE, msg.carScale)

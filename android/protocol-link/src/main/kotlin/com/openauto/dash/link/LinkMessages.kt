@@ -1025,6 +1025,10 @@ data class RemoteCarSim(
     val testDrive: Boolean = false,
     val mapTheme: String = "astra",
     val mapMusic: Float = 0f,
+    /** Ad Astra (space over the map while music plays); null from older apps: left as it is. */
+    val adAstra: Boolean? = null,
+    /** Ad Astra's music detection 0..1 (1 = soft music too); null from older apps. */
+    val adAstraSens: Float? = null,
     val musicLights: Float = 0.7f,
     val ambientMode: String = "auto",
     val carScale: Float = 2.2f,

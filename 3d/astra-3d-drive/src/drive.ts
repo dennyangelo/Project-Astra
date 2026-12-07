@@ -631,12 +631,18 @@ function baseZoomTarget(): number {
   return stopped ? prefs.zoomSlow + 0.5 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast);
 }
 
+/** The camera's lean with the car's acceleration, in zoom levels (see followCamera). */
+let accelZoom = 0;
+
 function followCamera(dt: number): void {
   if (!car.pos || pinching) return;
   const v = car.speed;
   const mini = frameKind === 'minimap';
   // the circle looks down from higher up, like a game's minimap: the car in the middle, the
   // streets around it; same smoothing, so going from one to the other is a camera move
+  // speeding up the camera falls back a little, braking it closes in: the car's weight in the picture
+  const lurch = Math.max(-0.22, Math.min(0.22, -car.accel * 0.05));
+  accelZoom += (lurch - accelZoom) * (1 - Math.exp(-dt / 0.7));
   const zoomTarget = mini ? 18.3 - Math.min(1, v / 30) * 0.6 : baseZoomTarget() + zoomBias;
   // further out, the camera looks more straight down (like any map): over the town, not across it
   const outK = mini ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
@@ -657,7 +663,7 @@ function followCamera(dt: number): void {
   const center = offset(car.pos, camBearing, camOffsetM);
   const h = map.getContainer().clientHeight;
   // the car in the lower third, the road ahead filling the screen
-  map.jumpTo({ center, zoom: camZoom, bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } });
+  map.jumpTo({ center, zoom: camZoom + (mini ? 0 : accelZoom), bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } });
 }
 
 function setView(next: View): void {
@@ -682,8 +688,8 @@ function setView(next: View): void {
 
 /**
  * Fog: far streets fade into the night instead of ending at what is loaded. Drawn by the map as a
- * layer under the car (the car is always on top), a gradient from 70 m ahead (clear) to 260 m
- * (night colour), measured along the view every frame. In a scene it fades away (1/2 s): the
+ * layer under the car (the car is always on top), a gradient from 190 m ahead (clear) to 520 m
+ * (night colour), only the far distance, measured along the view every frame. In a scene it fades away (1/2 s): the
  * scene's camera looks anywhere, the fog would cut its picture in half.
  */
 const fog = { yFar: 0, yNear: 0, ok: false, rgb: [0, 0, 0] as number[], k: 1 };
@@ -740,8 +746,8 @@ function updateFog(): void {
   const s = Math.min(16, Math.max(1, 2 ** (20.5 - map.getZoom())));
   const b = map.getBearing();
   const centre = map.getCenter().toArray() as LngLat;
-  const yNear = map.project(offset(centre, b, 70 * s) as any).y;
-  const yFar = map.project(offset(centre, b, 260 * s) as any).y;
+  const yNear = map.project(offset(centre, b, 190 * s) as any).y;
+  const yFar = map.project(offset(centre, b, 520 * s) as any).y;
   const hex = AMBIENT_LOOK[ambient ?? 'night'].bg;
   fog.rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   fog.ok = Number.isFinite(yNear) && Number.isFinite(yFar) && yFar < yNear && yNear > 0;
@@ -755,6 +761,10 @@ function updateFog(): void {
 
 /** Overall loudness of what is playing, 0..1 (smoothed in Astra), and since when it is past or under the bar. */
 let musicLevel = 0;
+/** The mids and highs, 0..1 against their own recent peak (the visualizer's bands). */
+let musicMid = 0, musicHigh = 0;
+/** Test pages: ?adastra=1&level=0.95 plays as if the music were that loud. */
+const testLevel = params.get('level') != null ? Number(params.get('level')) : null;
 let loudSince = 0, quietSince = 0;
 let spaceOn = false;
 const forceSpace = params.get('adastra') === '1';
@@ -771,8 +781,8 @@ function updateSpace(now: number, dt: number): void {
     quietSince = musicLevel < bar * 0.7 ? quietSince || now : 0;
     if (quietSince && now - quietSince > 5000) { spaceOn = false; loudSince = 0; }
   }
-  // in a scene the scene's camera looks anywhere: space waits for the map
-  const want = spaceOn && !car.studioMode ? 1 : 0;
+  // in every view and every scene: wherever the camera looks up, there is space
+  const want = spaceOn ? 1 : 0;
   space.active += (want - space.active) * (1 - Math.exp(-dt / (want ? 1.2 : 1.6)));
   if (space.active < 0.002 && !want) space.active = 0;
   // where the horizon is on screen: the view's centre (pushed down by the top padding) and the pitch
@@ -789,7 +799,13 @@ function updateSpace(now: number, dt: number): void {
   space.horizonY = cy - focal * Math.tan(((90 - map.getPitch()) * Math.PI) / 180);
   space.bearing = map.getBearing();
   space.speed = car.speed;
-  space.beat += ((car.inputs.musicBeat ?? 0) - space.beat) * (1 - Math.exp(-dt / 0.08));
+  const beatNow = car.inputs.musicBeat ?? 0;
+  // the beat: up at once, down softly, so a kick is seen as a flash with a tail
+  space.beat += (beatNow - space.beat) * (1 - Math.exp(-dt / (beatNow > space.beat ? 0.03 : 0.25)));
+  const lv = testLevel ?? musicLevel;
+  space.level += (lv - space.level) * (1 - Math.exp(-dt / 0.3));
+  const bands = [beatNow, testLevel != null ? 0.5 + 0.5 * Math.sin(now / 700) : musicMid, testLevel != null ? 0.5 + 0.5 * Math.sin(now / 430) : musicHigh];
+  for (let i = 0; i < 3; i++) space.bands[i] += (bands[i] - space.bands[i]) * (1 - Math.exp(-dt / 0.12));
   stepSpace(now, car.speed * dt);
 }
 
@@ -1799,9 +1815,12 @@ const AstraDrive = {
     if (next === 'minimap') setView('follow');
   },
   /** The bass (0..1, per beat) and, from newer Astra, the overall loudness (0..1, smoothed). */
-  music(beat: number, level?: number) {
-    car.inputs.musicBeat = Math.max(0, Math.min(1, beat));
-    if (level != null && Number.isFinite(level)) musicLevel = Math.max(0, Math.min(1, level));
+  music(beat: number, level?: number, mid?: number, high?: number) {
+    const c = (v: number) => Math.max(0, Math.min(1, v));
+    car.inputs.musicBeat = c(beat);
+    if (level != null && Number.isFinite(level)) musicLevel = c(level);
+    if (mid != null && Number.isFinite(mid)) musicMid = c(mid);
+    if (high != null && Number.isFinite(high)) musicHigh = c(high);
   },
   view(v: View) { setView(v); },
   searchResults(id: number, json: string) { showResults(id, json ? JSON.parse(json) : null); },
