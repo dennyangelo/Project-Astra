@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { WHEEL_RADIUS } from './three/astraSurface';
 import { AstraStationRig, buildAstraStation } from './three/buildAstraStation';
 import {
@@ -422,6 +423,38 @@ function createStudioEnvScene(): THREE.Scene {
  * Adds the canonical Astra studio light rig to any Three.js scene (studio or MapLibre car layer)
  * so car shading matches 1:1 across the map and all fullscreen modal scenes.
  */
+/**
+ * The one reflection environment of the Astra: the map's car, the scenes and the popups all
+ * mirror the same studio, so the paint reads the same everywhere.
+ */
+export function buildAstraEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  // a neutral lit room: on black paint it draws the long soft highlights that show the body's
+  // shape from every side (the chase camera sees the car from behind and above)
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const rt = pmrem.fromScene(room, 0.04);
+  room.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (m.isMesh) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+  });
+  pmrem.dispose();
+  return rt.texture;
+}
+
+/**
+ * Day, dusk and night for the car, wherever it is drawn: how bright the picture is (exposure) and
+ * how strongly the paint mirrors its surroundings. Day: bright, crisp reflections; dusk: warm and
+ * softer; night: dark paint, the car's own lights and the red accents carry it.
+ */
+export const AMBIENT_LOOK: Record<StageAmbientMode, { exposure: number; env: number }> = {
+  day: { exposure: 1.3, env: 1.0 },
+  dusk: { exposure: 1.14, env: 0.7 },
+  night: { exposure: 1.0, env: 0.42 },
+};
+
 export function addStudioLights(
   targetScene: THREE.Scene,
   ambientMode: StageAmbientMode = 'night'
@@ -443,38 +476,41 @@ export function addStudioLights(
 
   function setAmbient(mode: StageAmbientMode) {
     if (mode === 'day') {
+      // open sky: a bright blue-white dome, a high warm sun, soft fill: deep black paint with crisp highlights
       hemi.color.setHex(0xdbeafe);
-      hemi.groundColor.setHex(0x2a3140);
-      hemi.intensity = 0.92;
-      key.color.setHex(0xfffaf0);
-      key.intensity = 2.35;
-      rim.color.setHex(0x93c5fd);
-      rim.intensity = 1.35;
-      fill.color.setHex(0x94a3b8);
-      fill.intensity = 0.85;
-      accentRim.intensity = 0.18;
+      hemi.groundColor.setHex(0x3a3f4a);
+      hemi.intensity = 1.3;
+      key.color.setHex(0xfff4e2);
+      key.intensity = 2.9;
+      rim.color.setHex(0xbfdbfe);
+      rim.intensity = 1.2;
+      fill.color.setHex(0xa8b4c6);
+      fill.intensity = 1.0;
+      accentRim.intensity = 0.08;
     } else if (mode === 'dusk') {
-      hemi.color.setHex(0xc4b5fd);
-      hemi.groundColor.setHex(0x181c28);
-      hemi.intensity = 0.72;
-      key.color.setHex(0xffdfb8);
-      key.intensity = 2.05;
+      // the sun on the horizon: amber key from low, violet sky, the red accent coming up
+      hemi.color.setHex(0xb9a6f0);
+      hemi.groundColor.setHex(0x1a1a26);
+      hemi.intensity = 0.7;
+      key.color.setHex(0xffb98a);
+      key.intensity = 1.9;
       rim.color.setHex(0x818cf8);
-      rim.intensity = 1.45;
-      fill.color.setHex(0x64748b);
-      fill.intensity = 0.65;
-      accentRim.intensity = 0.35;
+      rim.intensity = 1.35;
+      fill.color.setHex(0x5b6478);
+      fill.intensity = 0.5;
+      accentRim.intensity = 0.4;
     } else {
-      hemi.color.setHex(0xaabbd0);
-      hemi.groundColor.setHex(0x0b0d12);
-      hemi.intensity = 0.62;
-      key.color.setHex(0xf3f5f8);
-      key.intensity = 1.85;
-      rim.color.setHex(0x84a8d8);
-      rim.intensity = 1.45;
-      fill.color.setHex(0x64748b);
-      fill.intensity = 0.58;
-      accentRim.intensity = 0.42;
+      // night: street light from above, a cold blue rim, the Astra red behind; the car's lamps glow
+      hemi.color.setHex(0x6f7f9c);
+      hemi.groundColor.setHex(0x050608);
+      hemi.intensity = 0.3;
+      key.color.setHex(0xc8d2ff);
+      key.intensity = 0.95;
+      rim.color.setHex(0x6f93d8);
+      rim.intensity = 1.25;
+      fill.color.setHex(0x3a4356);
+      fill.intensity = 0.25;
+      accentRim.intensity = 0.75;
     }
   }
   setAmbient(ambientMode);
@@ -851,7 +887,7 @@ export function createAstraStageEngine(
   let blurMat: THREE.ShaderMaterial | null = null;
   let blurQuadGeo: THREE.PlaneGeometry | null = null;
   let hasPrevFrame = false;
-  let ownEnvRt: THREE.WebGLRenderTarget | null = null;
+  let ownEnvTex: THREE.Texture | null = null;
   let studioEnvBuilt = Boolean(options.envMap);
   if (options.envMap) {
     studioScene.environment = options.envMap;
@@ -860,18 +896,9 @@ export function createAstraStageEngine(
   function ensureStudioEnv(renderer: THREE.WebGLRenderer) {
     if (studioEnvBuilt) return;
     studioEnvBuilt = true;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envScene = createStudioEnvScene();
-    ownEnvRt = pmrem.fromScene(envScene, 0.03);
-    studioScene.environment = ownEnvRt.texture;
-    envScene.traverse((obj) => {
-      const m = obj as THREE.Mesh;
-      if (m.isMesh) {
-        m.geometry.dispose();
-        (m.material as THREE.Material).dispose();
-      }
-    });
-    pmrem.dispose();
+    ownEnvTex = buildAstraEnvironment(renderer);
+    studioScene.environment = ownEnvTex;
+    studioScene.environmentIntensity = AMBIENT_LOOK[state.ambientMode].env;
   }
 
   function resolvePendingHandover() {
@@ -1754,6 +1781,7 @@ export function createAstraStageEngine(
     setAmbientMode: (m: StageAmbientMode) => {
       state.ambientMode = m;
       studioLights.setAmbient(m);
+      studioScene.environmentIntensity = AMBIENT_LOOK[m].env;
     },
     setMapMarkerVisible: (visible: boolean) => {
       mapMarkerEnabled = visible;
@@ -1832,7 +1860,7 @@ export function createAstraStageEngine(
       rtPrev?.dispose();
       blurMat?.dispose();
       blurQuadGeo?.dispose();
-      ownEnvRt?.dispose();
+      ownEnvTex?.dispose();
       rearCam.dispose();
       headunitStage.dispose();
       station.dispose();

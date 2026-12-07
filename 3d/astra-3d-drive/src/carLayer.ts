@@ -4,9 +4,8 @@
 // steering, wheels, lights) is smoothed per frame from 1 Hz GPS fixes: the car never jumps.
 import * as THREE from 'three';
 import maplibregl, { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap, MercatorCoordinate } from 'maplibre-gl';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { AstraStationRig } from '../../astra-3d-stage/src/three/buildAstraStation';
-import { createAstraStageEngine, addStudioLights, AstraStageEngine, CameraPose } from '../../astra-3d-stage/src/stageCore';
+import { createAstraStageEngine, addStudioLights, buildAstraEnvironment, AMBIENT_LOOK, AstraStageEngine, CameraPose } from '../../astra-3d-stage/src/stageCore';
 import { LngLat, angleDiff, offset } from './geo';
 import { buildNavBatch, NavBatch } from './navBatch';
 import { ARROW_VERTEX_SHADER, ARROW_FRAGMENT_SHADER } from '../../astra-3d-stage/src/three/headunitStage';
@@ -108,11 +107,11 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.renderer.info.autoReset = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.24; // the studio's: the car looks the same on the map
+    this.renderer.toneMappingExposure = AMBIENT_LOOK[this.ambient].exposure; // as the scenes and popups
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // the same studio reflections as every scene and popup (stageCore.buildAstraEnvironment)
+    this.scene.environment = buildAstraEnvironment(this.renderer);
+    this.scene.environmentIntensity = AMBIENT_LOOK[this.ambient].env;
 
     // one engine for the whole page: the map draws its rig; the studio modes (doors, belts, park) use it too
     this.engine = createAstraStageEngine({
@@ -312,7 +311,7 @@ export class AstraCarLayer implements CustomLayerInterface {
       interiorLeds: ignitionOn ? Math.min(1, (hl > 0.35 ? 0.65 : 0.35) + beat * 0.25) : 0,
     });
     const au = (this.ember.material as THREE.ShaderMaterial).uniforms;
-    au.uEnergy.value = ignitionOn ? 1 : 0.08;
+    au.uEnergy.value = (ignitionOn ? 1 : 0.08) * this.markerBoost;
     au.uMusicBeat.value = beat;
     au.uTime.value = now / 1000;
     const pr = (now - this.pulseAt) / 1400;
@@ -362,6 +361,10 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.ambient = mode;
     this.mapLights?.setAmbient(mode);
     this.engine?.setAmbientMode(mode);
+    // the same exposure and reflections as the scenes and popups at this time of day
+    if (this.renderer) this.renderer.toneMappingExposure = AMBIENT_LOOK[mode].exposure;
+    this.scene.environmentIntensity = AMBIENT_LOOK[mode].env;
+    this.worldScene.environmentIntensity = AMBIENT_LOOK[mode].env;
   }
   ambient: 'day' | 'dusk' | 'night' = 'day';
   private mapLights: ReturnType<typeof addStudioLights> | null = null;
@@ -373,6 +376,7 @@ export class AstraCarLayer implements CustomLayerInterface {
   private sceneYaw = 0;
   private sceneLast = 0;
   private sceneLeaving = false;
+  private markerBoost = 1;
   private savedCam: { maxZoom: number; maxPitch: number; fov: number } | null = null;
   private readonly vEye = new THREE.Vector3();
   private readonly vLook = new THREE.Vector3();
@@ -518,7 +522,12 @@ export class AstraCarLayer implements CustomLayerInterface {
     const car = this.carGroup;
     car.position.set(0, 0, 0);
     car.rotation.set(0, (this.heading * Math.PI) / 180, 0);
-    car.scale.set(-this.prefs.scale, this.prefs.scale, this.prefs.scale);
+    // zoomed out the car keeps a size you can see (a marker), close in it is the car to scale
+    const zk = this.studioMode ? 1 : Math.min(40, Math.max(1, Math.pow(2, 18.4 - this.map.getZoom())));
+    const sc = this.prefs.scale * zk;
+    car.scale.set(-sc, sc, sc);
+    // far out the red glow under it is what you find the car by: brighter with distance
+    this.markerBoost = Math.min(2.4, 1 + (zk - 1) * 0.12);
 
     // map-anchored objects: their offset from the car in metres
     const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);

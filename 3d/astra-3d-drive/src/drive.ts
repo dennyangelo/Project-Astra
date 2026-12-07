@@ -312,19 +312,25 @@ function addOwnLayers(): void {
 
   // every building dark, the destination red
   map.addLayer({
-    id: 'astra-buildings', type: 'fill-extrusion', source: vector, 'source-layer': 'building', minzoom: 13.5,
+    id: 'astra-buildings', type: 'fill-extrusion', source: vector, 'source-layer': 'building', minzoom: 14.8,
     paint: {
       'fill-extrusion-color': buildingPaint(),
       // close in, the chase camera is ~20 m up: full-height blocks would stand in front of the car
       // as walls (and the camera inside them in narrow streets). Low-rise there; the arrival and
       // overview shots (zoom <= 18.6) keep real heights.
+      // zoomed far out the blocks sink into the street and fade: the route and the car stay in
+      // sight, and the GPU is not asked for a whole city of walls (the stutter when zooming out)
       'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'],
+        15, 0,
+        16.2, ['coalesce', ['get', 'render_height'], 8],
         18.6, ['coalesce', ['get', 'render_height'], 8],
         19.6, ['min', ['*', ['coalesce', ['get', 'render_height'], 8], 0.45], 11]],
       'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'],
+        15, 0,
+        16.2, ['coalesce', ['get', 'render_min_height'], 0],
         18.6, ['coalesce', ['get', 'render_min_height'], 0],
         19.6, ['min', ['*', ['coalesce', ['get', 'render_min_height'], 0], 0.45], 11]],
-      'fill-extrusion-opacity': 0.94,
+      'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 0.94],
       'fill-extrusion-vertical-gradient': true,
     },
   }, beforeLabels);
@@ -396,6 +402,7 @@ async function startMap(): Promise<void> {
   });
   (window as any).__map = map; // for DevTools on the unit
   (window as any).__car = car;
+  (window as any).__setZoomBias = (b: number) => setZoomBias(b); // emulator / DevTools zoom tests
   map.on('load', () => {
     // test pages: ?theme=neon&mapmusic=1 (with ?sim=1 a made-up beat)
     if (params.get('theme')) prefs.mapTheme = params.get('theme')!;
@@ -530,6 +537,8 @@ function updateAmbient(now: number, force = false): void {
   map.setLight(look.light);
   for (const l of map.getStyle().layers) if (l.type === 'background' && l.id !== 'veil') map.setPaintProperty(l.id, 'background-color', look.bg);
   car.setAmbient(next);
+  // the popups and the home tile (stage.html, same origin) take the same time of day from here
+  try { localStorage.setItem('astra.ambient', next); } catch { /* private mode */ }
   log(`ambient ${next} (sun ${alt.toFixed(1)}°)`);
 }
 
@@ -585,7 +594,9 @@ function followCamera(dt: number): void {
   // the circle looks down from higher up, like a game's minimap: the car in the middle, the
   // streets around it; same smoothing, so going from one to the other is a camera move
   const zoomTarget = mini ? 17.7 - Math.min(1, v / 30) * 0.6 : baseZoomTarget() + zoomBias;
-  const pitchTarget = mini ? 38 : stopped ? prefs.pitch - 6 : prefs.pitch;
+  // further out, the camera looks more straight down (like any map): over the town, not across it
+  const outK = Math.min(1, Math.max(0, -zoomBias / 6));
+  const pitchTarget = mini ? 38 : (stopped ? prefs.pitch - 6 : prefs.pitch) * (1 - outK) + 30 * outK;
   padFrac += ((mini ? 0 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.6));
   camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
   camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.9));

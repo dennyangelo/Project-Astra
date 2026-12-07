@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   AllStageMode,
+  AMBIENT_LOOK,
   AstraStageEngine,
   createAstraStageEngine,
   StageBridgeState,
@@ -435,6 +436,23 @@ function init() {
     }
   });
   resizeObserver.observe(mount);
+
+  // day, dusk or night as the map has it (drive.ts writes it; same file:// origin): the car here
+  // is lit, exposed and reflects exactly as it does on the map at this time of day
+  let ambientNow = '';
+  const followAmbient = () => {
+    let a: string | null = null;
+    try { a = localStorage.getItem('astra.ambient'); } catch { /* no storage */ }
+    const mode = a === 'day' || a === 'dusk' || a === 'night' ? a : 'night';
+    if (mode === ambientNow || !engine || !rendererRef) return;
+    ambientNow = mode;
+    engine.setAmbientMode(mode);
+    rendererRef.toneMappingExposure = AMBIENT_LOOK[mode].exposure;
+    if (!isPaused) engine.renderStudio(rendererRef, 16);
+  };
+  followAmbient();
+  window.addEventListener('storage', (e) => { if (e.key === 'astra.ambient') followAmbient(); });
+  setInterval(followAmbient, 10_000);
 
   win.__stageReady = true;
   console.log('[astra3d] stage ready');

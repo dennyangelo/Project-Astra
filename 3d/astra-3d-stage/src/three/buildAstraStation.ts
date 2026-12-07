@@ -4258,10 +4258,17 @@ export function buildAstraStation(
     initialPlateText,
     maxAnisotropy
   );
+  // a real plate is matte (retro-reflective film), not a mirror: glossy, it took the sky's white
+  // from the map's high camera and the yellow and the letters washed out. Its own plate lamp
+  // (the emissive copy of the face) keeps it yellow and readable at any angle, day or night.
   const plateFaceMat = new THREE.MeshStandardMaterial({
     map: plateTexture,
-    metalness: 0.2,
-    roughness: 0.34,
+    emissiveMap: plateTexture,
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.32,
+    metalness: 0,
+    roughness: 0.82,
+    envMapIntensity: 0.15,
     side: THREE.DoubleSide,
   });
 
