@@ -10,6 +10,7 @@ import maplibregl, { Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import type { AstraCarLayer } from './carLayer';
 import { LngLat, distanceM, offset, bearingDeg } from './geo';
+import { overpass } from './overpass';
 
 interface Cat { id: string; glyph: string; color: string; label: string; classes?: string[]; subclasses?: string[] }
 
@@ -161,7 +162,7 @@ function open(p: LngLat, props: Record<string, any>): void {
   void hoursFor(p, name).then((h) => {
     if (!el.isConnected) return;
     const now = el.querySelector('.poi-now') as HTMLElement;
-    if (!h) { now.textContent = 'Geen openingstijden bekend'; now.className = 'poi-now'; return; }
+    if (!h) { now.textContent = 'Openingstijden niet bekend'; now.className = 'poi-now'; return; }
     const st = statusOf(h, new Date());
     now.textContent = st.text;
     now.className = 'poi-now ' + (st.open === true ? 'is-open' : st.open === false ? 'is-closed' : '');
@@ -172,7 +173,6 @@ function open(p: LngLat, props: Record<string, any>): void {
 // ---- opening hours -----------------------------------------------------------------------------
 
 const hoursCache = new Map<string, Promise<string | null>>();
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 
 /** The OSM opening_hours of the place called [name] at [p], or null. Asked once per place. */
 function hoursFor(p: LngLat, name: string): Promise<string | null> {
@@ -181,21 +181,10 @@ function hoursFor(p: LngLat, name: string): Promise<string | null> {
   if (!got) {
     got = (async () => {
       const q = `[out:json][timeout:8];nwr(around:70,${p[1]},${p[0]})["name"=${JSON.stringify(name)}];out tags center 4;`;
-      for (const server of OVERPASS) {
-        try {
-          const ctl = new AbortController();
-          const t = setTimeout(() => ctl.abort(), 9000);
-          const r = await fetch(server, { method: 'POST', body: 'data=' + encodeURIComponent(q), signal: ctl.signal });
-          clearTimeout(t);
-          if (!r.ok) continue;
-          const j = await r.json();
-          const withHours = (j.elements ?? []).find((e: any) => e.tags?.opening_hours);
-          return withHours?.tags?.opening_hours ?? null;
-        } catch { /* the next server */ }
-      }
-      log('places: no Overpass server answered');
-      hoursCache.delete(key);
-      return null;
+      const j = await overpass(q, 10000);
+      if (!j) { log('places: no Overpass answer'); hoursCache.delete(key); return null; }
+      const withHours = (j.elements ?? []).find((e: any) => e.tags?.opening_hours);
+      return withHours?.tags?.opening_hours ?? null;
     })();
     hoursCache.set(key, got);
   }

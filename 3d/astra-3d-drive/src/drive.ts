@@ -14,6 +14,7 @@ import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, dis
 import { space, spaceLayer, stepSpace } from './space';
 import { particleLayer, ringLayer, scene, stepParticles } from './sceneLayers';
 import { smoothLine, smoothTile, tileOfUrl, XY } from './smooth';
+import { overpass, overpassResult } from './overpass';
 import { initPlaces, refreshQuickPlaces, saveButtons, setExplore, setupQuickPlaces, stepBuildingIcons } from './places';
 import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
@@ -100,6 +101,8 @@ interface Host {
   stop?(): void;
   log?(msg: string): void;
   keyboard?(show: boolean): void;
+  /** The view changed ('follow', 'explore'...): while looking around, Astra leaves swipes to the map. */
+  view?(v: string): void;
   /** Places for [query] near lat/lon; answers through AstraDrive.searchResults(id, json). */
   search?(id: number, query: string, lat: number, lon: number): void;
 }
@@ -167,7 +170,12 @@ function restyle(style: StyleSpecification): StyleSpecification {
       if (src === 'poi') p['icon-opacity'] = 0.55;
       // close in, a street name every few metres is noise, and on the unit every label along a
       // pitched road is re-placed each frame (measured: the one-way arrows alone cost ~10 fps)
-      if ((layer as any).layout?.['symbol-placement'] === 'line') (layer as any).layout = { ...(layer as any).layout, 'symbol-placement': 'line-center' };
+      if ((layer as any).layout?.['symbol-placement'] === 'line') {
+        // one name in the middle of each street, on a straight-ish stretch only (no name bent
+        // round a corner), and kept where it is: not dropped and placed again as the camera turns
+        (layer as any).layout = { ...(layer as any).layout, 'symbol-placement': 'line-center', 'text-max-angle': 18,
+          'text-keep-upright': true, 'text-allow-overlap': true, 'text-padding': 0 };
+      }
       if (/oneway/.test(id)) hide();
     } else if (layer.type === 'fill-extrusion') {
       hide();
@@ -422,6 +430,9 @@ function addOwnLayers(): void {
   // every building dark, the destination red
   map.addLayer({
     id: 'astra-buildings', type: 'fill-extrusion', source: vector, 'source-layer': 'building', minzoom: 14.8,
+    // never a building on the road: no outline that only repeats its parts (hide_3d), and no part
+    // that floats (a passage or gallery over a street, a bridge of a building: it hung over the road)
+    filter: ['all', ['!=', ['get', 'hide_3d'], true], ['<', ['coalesce', ['get', 'render_min_height'], 0], 2.5]],
     paint: {
       'fill-extrusion-color': buildingPaint(),
       // every building at its own (real-ish) height at every zoom: a house does not grow or sink
@@ -483,6 +494,30 @@ function emptyFc(): GeoJSON.FeatureCollection { return { type: 'FeatureCollectio
  * smoothing leaves the tile as it came.
  */
 let smoothRegistered = false;
+declare const __SMOOTH_WORKER__: string;
+/** Two workers that smooth the tiles (round robin); none: on the page's thread as before. */
+const smoothers: Worker[] = [];
+let smootherNext = 0, smoothId = 0;
+const smoothWaiting = new Map<number, (b: ArrayBuffer) => void>();
+function smoothOffThread(data: ArrayBuffer, z: number, lat: number): Promise<ArrayBuffer> {
+  if (!smoothers.length) {
+    try {
+      const url = URL.createObjectURL(new Blob([__SMOOTH_WORKER__], { type: 'text/javascript' }));
+      for (let i = 0; i < 2; i++) {
+        const w = new Worker(url);
+        w.onmessage = (e: MessageEvent) => { const done = smoothWaiting.get(e.data.id); smoothWaiting.delete(e.data.id); done?.(e.data.data); };
+        smoothers.push(w);
+      }
+    } catch (e) { log('smooth worker: ' + e); }
+  }
+  if (!smoothers.length) return Promise.resolve(smoothTile(data, z, lat));
+  const id = ++smoothId;
+  const w = smoothers[smootherNext++ % smoothers.length];
+  return new Promise((resolve) => {
+    smoothWaiting.set(id, resolve);
+    w.postMessage({ id, data, z, lat }, [data]);
+  });
+}
 function smoothTiles(): void {
   if (smoothRegistered) return;
   smoothRegistered = true;
@@ -499,7 +534,7 @@ function smoothTiles(): void {
       throw new Error(String((e as Error)?.message ?? e));
     }
     const t = tileOfUrl(url);
-    return { data: t ? smoothTile(data, t.z, t.lat) : data };
+    return { data: t ? await smoothOffThread(data, t.z, t.lat) : data };
   });
 }
 
@@ -735,7 +770,18 @@ function frame(now: number): void {
 /** Where the map is shown: 'full' (the tile, the media stage) or 'minimap' (the GTA circle). */
 let frameKind: 'full' | 'minimap' = 'full';
 /** The car's place on screen: 0.5 = in the lower third (full), 0 = in the middle (the circle). */
-let padFrac = 0.5;
+let padFrac = 0.4;
+/**
+ * How far down the screen the camera's point sits (top padding, a share of the height): the car is
+ * below it. Lower than it was (0.5): the car stood near the screen's bottom edge, the more so in
+ * Astra's small home tile, where a little padding is many of its few pixels.
+ */
+function padTarget(mini: boolean, glancing: boolean): number {
+  const h = map.getContainer().clientHeight;
+  if (mini) return 0.2;
+  if (glancing) return 0.22;
+  return h < 520 ? 0.26 : 0.38;
+}
 
 /** The driver's own zoom on top of the speed zoom (pinch, wheel, + and -), kept between drives. */
 let zoomBias = Number(localStorage.getItem('astra.zoomBias') ?? 0) || 0;
@@ -819,7 +865,7 @@ function followCamera(dt: number): void {
   const pitchTarget = mini ? prefs.pitch - 4 : tiltFor(camZoom - zoomBias + accelZoom) * (1 - outK) + 30 * outK;
   // during a glance the car comes up towards the middle, so its side is in full view
   const glancing = glanceTarget !== 0 || Math.abs(glanceYaw) > 2;
-  padFrac += ((mini ? 0.34 : glancing ? 0.3 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.8));
+  padFrac += (padTarget(mini, glancing) - padFrac) * (1 - Math.exp(-dt / 0.8));
   camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.45));
   // a glance (an open door or belt while driving) turns the camera a little towards that side
   glanceYaw += (glanceTarget - glanceYaw) * (1 - Math.exp(-dt / 0.9));
@@ -840,6 +886,7 @@ function setView(next: View): void {
   if (view === next) return;
   view = next;
   document.body.dataset.view = next;
+  try { host.view?.(next); } catch { /* older Astra */ }
   document.getElementById('overview')!.textContent = next === 'overview' ? 'Focus' : 'Overzicht';
   setExplore(next === 'explore');
   if (next === 'follow' && car.pos) {
@@ -878,7 +925,7 @@ function chasePose(): { center: LngLat; zoom: number; pitch: number; bearing: nu
   camPitch = mini ? prefs.pitch - 4 : tiltFor(camZoom - zoomBias) * (1 - outK) + 30 * outK;
   camBearing = car.heading;
   accelZoom = accelZoomV = 0; lagM = lagV = 0;
-  padFrac = mini ? 0.34 : 0.5;
+  padFrac = padTarget(mini, false);
   const h = map.getContainer().clientHeight;
   const zoom = mini ? camZoom : Math.min(prefs.zoomSlow + 0.3 + zoomBias, camZoom);
   return { center: offset(car.pos, camBearing, camOffsetM), zoom, pitch: camPitch, bearing: camBearing, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } };
@@ -975,6 +1022,7 @@ function updateSpace(now: number, dt: number): void {
   const want = spaceOn ? 1 : 0;
   space.active += (want - space.active) * (1 - Math.exp(-dt / (want ? 1.2 : 1.6)));
   if (space.active < 0.002 && !want) space.active = 0;
+  pulseRouteGlow(now);
   // where the horizon is on screen: the view's centre (pushed down by the top padding) and the pitch
   const c = map.getContainer();
   const W = c.clientWidth, H = c.clientHeight;
@@ -1213,13 +1261,7 @@ async function loadSignals(line: LngLat[]): Promise<void> {
   if ((n - s) * (e - w) > 1.2) return; // long trips: skip, too many nodes for one request
   try {
     const q = `[out:json][timeout:20];node[highway=traffic_signals](${s},${w},${n},${e});out;`;
-    let res: any = null;
-    for (const server of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
-      try {
-        const r = await fetch(server, { method: 'POST', body: 'data=' + encodeURIComponent(q) });
-        if (r.ok) { res = await r.json(); break; }
-      } catch { /* next server */ }
-    }
+    const res = await overpass(q, 25000);
     if (!res) throw new Error('no Overpass server answered');
     for (const el of res.elements ?? []) {
       const p: LngLat = [el.lon, el.lat];
@@ -1328,7 +1370,7 @@ function showTurnArrow(atM: number | null): void {
   const ghost = map.getSource('route-ghost') as GeoJSONSource | undefined;
   const bIn = bearingDeg(route.at(Math.max(0, atM - 20)).p, route.at(Math.max(0, atM - 6)).p);
   const bOut = bearingDeg(route.at(atM + 6).p, route.at(Math.min(route.length, atM + 20)).p);
-  if (ghost && Math.abs(angleDiff(bIn, bOut)) > 25) {
+  if (ghost && GHOST_ARROWS && Math.abs(angleDiff(bIn, bOut)) > 25) {
     const g0 = route.at(Math.max(0, atM - 4)).p;
     const gBase = offset(g0, bIn, 13);
     const gTip = offset(gBase, bIn, 4.5);
@@ -1401,6 +1443,8 @@ function fmtDist(m: number): string {
 // ---------------------------------------------------------------------------------------------
 // Destination: the building lifted out in blinking red, its house number standing on it
 
+/** The dark grey "not this way" arrow past a turn: off (read as a wrong arrow on the road). */
+const GHOST_ARROWS = false;
 let destPlate: THREE.Group | null = null;
 let destFound = false;
 
@@ -1443,6 +1487,8 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
   // the page repaints every frame, so 'idle' can be a long wait: at most a second for the building
   await tilesReady(1000);
   highlightBuilding(p, housenumber);
+  // its tiles may still be on their way: look again while the camera turns, until it is there
+  for (const wait of [450, 900, 1600]) setTimeout(() => { if (!destFound && destination && distanceM(destination.p, p) < 1) highlightBuilding(p, housenumber, wait === 1600); }, wait);
   // a calm look at it: a slow quarter of a turn, no swoop
   await easeCam({ center: p, zoom: 17.8, pitch: 58, bearing: (map.getBearing() + 28) % 360, duration: 1900 });
   } finally {
@@ -1485,7 +1531,8 @@ function cameraMove(duration: number, start: () => void): Promise<void> {
   });
 }
 
-function highlightBuilding(p: LngLat, housenumber?: string): void {
+function highlightBuilding(p: LngLat, housenumber?: string, last = false): void {
+  if (destPlate) { car.remove(destPlate); destPlate = null; }
   // The tiles merge whole blocks into one MultiPolygon at low zoom: take, of every polygon that
   // holds the address (or lies within 25 m of it), the smallest single one.
   const src = Object.entries(map.getStyle().sources).find(([, s]) => (s as any).type === 'vector')?.[0] ?? 'openmaptiles';
@@ -1508,6 +1555,12 @@ function highlightBuilding(p: LngLat, housenumber?: string): void {
     // a little larger and taller than the building itself: drawn over the same walls at the same
     // depth the two flickered through each other (the "flashing" building)
     (map.getSource('dest-building') as GeoJSONSource).setData({ type: 'Feature', properties: { h: best.h + 0.5, b: best.b }, geometry: grown(best.poly, 0.6) });
+    destFound = true;
+  } else if (last) {
+    // no building in the map there (a new house, a field): a red block of a house's size, so the
+    // place still shows; and the same breath as a found one
+    const r = 5.5, ring = [0, 90, 180, 270, 0].map((b) => offset(p, b + 45, r));
+    (map.getSource('dest-building') as GeoJSONSource).setData({ type: 'Feature', properties: { h: 7, b: 0 }, geometry: { type: 'Polygon', coordinates: [ring] } });
     destFound = true;
   }
   const at = best ? centroid(best.poly) : p;
@@ -1532,6 +1585,22 @@ function ringAreaM2(ring: number[][]): number {
   let a = 0;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] * k) * (ring[i][1] * 110540) - (ring[i][0] * k) * (ring[j][1] * 110540);
   return Math.abs(a / 2);
+}
+
+/**
+ * Ad Astra: the route's own glow breathes with the music (brighter and wider on each beat), as the
+ * streets do; outside it, its quiet light as always. A few steps a second at most (each one is a
+ * repaint of the layer), and only a change worth seeing is sent.
+ */
+let routeGlowAt = 0, routeGlowShown = -1;
+function pulseRouteGlow(now: number): void {
+  if (now - routeGlowAt < 60 || !map.getLayer('route-glow')) return;
+  routeGlowAt = now;
+  const k = space.active * (0.35 + 0.65 * Math.min(1, car.inputs.musicBeat * 1.3));
+  const q = Math.round(k * 12) / 12;
+  if (q === routeGlowShown) return;
+  routeGlowShown = q;
+  map.setPaintProperty('route-glow', 'line-opacity', 0.14 + 0.32 * q);
 }
 
 let destPulseAt = 0;
@@ -2017,6 +2086,8 @@ const AstraDrive = {
   },
   view(v: View) { setView(v); },
   searchResults(id: number, json: string) { showResults(id, json ? JSON.parse(json) : null); },
+  /** Astra's answer to an Overpass request (see overpass.ts). */
+  overpassResult,
   /** A full-screen scene of the engine (deuren, gordels, shutdown, interieur, idle, stoplight, emergency, signaal) or 'nav_drive' for the map. */
   scene(mode: string, argsJson?: string) { setScene(mode, argsJson ? JSON.parse(argsJson) : undefined); },
   toast,

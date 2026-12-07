@@ -20,7 +20,15 @@ if(typeof globalThis.structuredClone!=='function')globalThis.structuredClone=fun
 const here = dirname(fileURLToPath(import.meta.url));
 const dev = process.argv.includes('--dev');
 mkdirSync(join(here, 'dist'), { recursive: true });
+// the tile smoothing's worker, as text in drive.js (a worker made from it works from any address)
+const worker = await build({
+  entryPoints: [join(here, 'src/smoothWorker.ts')],
+  bundle: true, minify: !dev, format: 'iife', target: 'chrome74', write: false,
+  nodePaths: [join(here, 'node_modules')], logLevel: 'warning',
+});
+const workerJs = POLYFILLS + worker.outputFiles[0].text;
 await build({
+  define: { __SMOOTH_WORKER__: JSON.stringify(workerJs) },
   entryPoints: [join(here, 'src/drive.ts')],
   bundle: true,
   minify: !dev,

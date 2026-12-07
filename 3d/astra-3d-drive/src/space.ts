@@ -130,6 +130,33 @@ vec3 brightStars(vec3 d, float scale, float density, float px) {
   return (vec3(1.0, 0.96, 0.94) * core + halo * (glow * 1.3 + spikes)) * tw * keep;
 }
 
+/** The colour of a planet's air, by its kind. */
+vec3 atmoColor(float kind) {
+  if (kind < 0.5) return vec3(0.95, 0.6, 0.38);                       // rocky: a dusty, thin one
+  if (kind < 2.5) return vec3(0.95, 0.82, 0.6);                       // gas giants
+  if (kind < 3.5 || (kind > 5.5 && kind < 6.5)) return vec3(0.4, 0.72, 1.0); // ice, ocean
+  if (kind < 4.5) return vec3(0.35, 0.55, 1.0);                       // glass rain
+  return vec3(1.0, 0.32, 0.1);                                        // lava, hot Jupiter
+}
+
+/**
+ * The glow of its air round the disc, added over the sky (the stars stay seen through it): a thin
+ * bright edge on its lit side and a wide faint haze, both breathing with the bass in Ad Astra.
+ */
+vec3 planetHalo(vec3 d, vec4 a, vec4 b) {
+  if (b.x < 0.003) return vec3(0.0);
+  vec3 c = dirOf(a.x, a.y);
+  if (dot(d, c) < cos(a.z * 2.6)) return vec3(0.0);
+  vec2 q = local(d, c) / a.z;
+  float r = length(q);
+  if (r < 1.0) return vec3(0.0);
+  vec3 L = normalize(vec3(cos(b.w), sin(b.w) * 0.6, 0.7));
+  float side = 0.3 + 0.7 * smoothstep(-0.3, 0.8, dot(q / r, normalize(L.xy)));
+  float x = r - 1.0;
+  float g = exp(-x / 0.06) * 0.7 + exp(-x / 0.35) * 0.16;
+  return atmoColor(a.w) * g * side * (0.85 + 0.5 * uBeat) * b.x;
+}
+
 vec3 planet(vec3 d, vec4 a, vec4 b) {
   if (b.x < 0.003) return vec3(0.0);
   vec3 c = dirOf(a.x, a.y);
@@ -177,8 +204,14 @@ vec3 planet(vec3 d, vec4 a, vec4 b) {
       rain = smoothstep(0.72, 0.95, rain) * (0.6 + 0.8 * uBands.z);
       base += vec3(0.75, 0.85, 1.0) * rain * 0.6;
     }
+    // no two alike: each a little warmer or cooler, and finer detail over the large shapes
+    base *= mix(vec3(1.06, 0.97, 0.9), vec3(0.9, 0.98, 1.08), fract(b.y * 7.13));
+    base *= 0.86 + 0.28 * fbm(vec3(q * 11.0, b.y * 21.0));
+    // a lit sphere: a soft day-night line (light bent round by its air), darker toward its edge
+    lit = smoothstep(-0.12, 0.55, dot(n, L));
+    base *= 0.6 + 0.4 * sqrt(n.z);
     float rim = pow(1.0 - n.z, 3.0);
-    col = base * (0.03 + 1.05 * lit) + rim * vec3(0.35, 0.5, 0.9) * 0.35 * lit + emis;
+    col = base * (0.02 + 1.08 * lit) + rim * atmoColor(kind) * 0.55 * (0.25 + lit) + emis;
     if (kind > 3.5) col += rim * vec3(0.2, 0.45, 1.0) * 0.5; // its thick blue haze
     float edge = smoothstep(1.0, 1.0 - 2.0 / (rad * uFocal), sqrt(r2));
     col *= edge;
@@ -820,6 +853,7 @@ void main() {
     vec3 pc = planet(d, uPlanet[i], uPlanetB[i]);
     float pl = dot(pc, vec3(0.33));
     if (pl > 0.0) col = mix(col, pc, clamp(uPlanetB[i].x * 1.2, 0.0, 1.0));
+    col += planetHalo(d, uPlanet[i], uPlanetB[i]);
   }
   for (int i = 0; i < 3; i++) {
     vec4 w = uWonder[i];
@@ -956,6 +990,10 @@ function ahead(minOff: number, maxOff: number): { az: number; side: number } {
   const side = Math.random() < 0.5 ? -1 : 1;
   return { az: (space.bearing * Math.PI) / 180 + side * rnd(minOff, maxOff), side };
 }
+/** a - b, wrapped to -PI..PI. */
+function angleBetween(a: number, b: number): number {
+  return ((((a - b) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+}
 /** How far it is from the way ahead (rad, 0..PI). */
 function offView(az: number): number {
   return Math.abs((((az - (space.bearing * Math.PI) / 180 + Math.PI * 3) % (Math.PI * 2))) - Math.PI);
@@ -978,9 +1016,12 @@ export function stepSpace(now: number, driven: number): void {
   if (space.travel > nextPlanetM) {
     nextPlanetM = space.travel + rnd(500, 1400);
     if (planets.length < 3) {
-      const { az, side } = ahead(0.06, 0.28);
+      // spread over the horizon: left and right of the way ahead, well apart from the others
+      let pick = ahead(0.1, 0.85);
+      for (let k = 0; k < 6 && planets.some((o) => Math.abs(angleBetween(o.az, pick.az)) < 0.32); k++) pick = ahead(0.1, 0.85);
+      const { az, side } = pick;
       planets.push({
-        az, el: rnd(0.05, 0.21),
+        az, el: rnd(0.03, 0.26),
         rad: 0.01 + Math.random() * Math.random() * 0.045,
         kind: Math.floor(Math.random() * 8),
         seed: Math.random(), tilt: rnd(0.18, 0.43), light: Math.random() * Math.PI * 2,
