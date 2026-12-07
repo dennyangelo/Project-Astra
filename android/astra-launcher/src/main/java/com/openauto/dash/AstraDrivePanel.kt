@@ -336,6 +336,12 @@ internal object AstraDrive {
             settings.builtInZoomControls = false
             settings.displayZoomControls = false
             addJavascriptInterface(Bridge(), "AstraDriveHost")
+            // two fingers on the map are a pinch for the map, not a swipe to the next page: the
+            // pagers around it let go of the gesture (one finger still turns the pages)
+            setOnTouchListener { v, e ->
+                if (e.pointerCount >= 2) v.parent?.requestDisallowInterceptTouchEvent(true)
+                false
+            }
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
                     // the page's own lines come through Bridge.log; here only what went wrong

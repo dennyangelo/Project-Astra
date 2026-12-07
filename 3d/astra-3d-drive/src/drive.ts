@@ -419,12 +419,22 @@ async function startMap(): Promise<void> {
     if (params.get('sim') === '1') startSim();
     if (params.get('mapmusic')) setInterval(() => { car.inputs.musicBeat = Math.random() < 0.3 ? 0.9 : 0.1; }, 230);
   });
-  // one finger on the map frees the camera (the "recentre" pill brings it back); two fingers,
-  // the wheel or the + and - buttons zoom while the camera keeps following
+  // one finger on the map frees the camera (the "recentre" pill brings it back); two fingers
+  // or the wheel zoom while the camera keeps following
   map.on('dragstart', (e: any) => {
     const t = e.originalEvent?.touches;
     if (view === 'follow' && t && t.length >= 2) return;
     setView('free');
+  });
+  // a double tap while following: far out, and the next one back to the normal distance (also
+  // what a mouse can do on the emulator); elsewhere the map's own double tap zooms in
+  map.doubleClickZoom.disable();
+  map.on('dblclick', (e: any) => {
+    if (view === 'follow') {
+      setZoomBias(zoomBias > -1 ? -3 : 0);
+    } else {
+      void easeCam({ zoom: map.getZoom() + 1, around: e.lngLat, duration: 300 } as any);
+    }
   });
   map.on('zoomstart', (e: any) => { if (e.originalEvent && view === 'follow') pinching = true; });
   map.on('zoomend', () => {
