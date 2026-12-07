@@ -295,6 +295,7 @@ export class AstraCarLayer implements CustomLayerInterface {
         headlightMode: i.headlights >= 1.2 ? 'high' : i.headlights >= 0.6 ? 'low' : i.headlights > 0.1 ? 'drl' : 'off',
         musicBeat: beat,
       });
+      this.stepMapScene(now);
       return;
     }
     const ignitionOn = this.inputs.ignition !== false;
@@ -368,25 +369,84 @@ export class AstraCarLayer implements CustomLayerInterface {
   /** Hides the house number, markers and traffic lights (the map is veiled for a scene). */
   hideWorld = false;
 
-  /** Shows one of the engine's scenes full screen; the rig moves into the engine's studio for it. */
+  /** The scene's slow turntable spin, kept here: on the map the car stands still and the camera goes round. */
+  private sceneYaw = 0;
+  private sceneLast = 0;
+  private sceneLeaving = false;
+  private savedCam: { maxZoom: number; maxPitch: number; fov: number } | null = null;
+  private readonly vEye = new THREE.Vector3();
+  private readonly vLook = new THREE.Vector3();
+  private readonly yAxis = new THREE.Vector3(0, 1, 0);
+
+  /** The map's field of view while driving (a scene changes it to its own lens). */
+  driveFov(current: number): number { return this.savedCam?.fov ?? current; }
+
+  /**
+   * One of the engine's scenes (doors, belts, PDC, shutdown, ...), played on the map itself: the
+   * car stays where it stands, among the real buildings, in the same light and paint as while
+   * driving; the engine animates the car and its camera path, and the map's camera follows that
+   * path (stepMapScene). Nothing is drawn on black.
+   */
   enterStudio(mode: string, args: Record<string, unknown> | undefined, durationMs: number, fromPose?: CameraPose | null): void {
     const e = this.engine;
     if (!e) return;
     const first = !this.studioMode;
     if (first) {
-      const root = this.rig.root;
-      e.studioScene.add(root); // takes it out of the map's scene
-      root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.scale.set(1, 1, 1);
-      // hidden for the map; in the studio the engine decides per seat what glows
-      this.rig.seatbelts.group.visible = true;
+      // the batched copies cannot open a door: the original meshes, in the driving look
       this.batch?.setActive(false);
-      for (const g of this.glows) g.mesh.visible = true; // the engine's own lighting decides there
-      e.setQuality({ qualityTier: 'high' });
+      e.setLod('mapScene');
+      this.rig.contactShadow.visible = true;
+      this.rig.seatbelts.group.visible = true;
+      for (const g of this.glows) g.mesh.visible = true;
+      e.headunitStage.setOnMap(true);
+      const c = this.map.getCanvas();
+      e.setAspect(c.clientWidth / Math.max(1, c.clientHeight));
+      this.savedCam = { maxZoom: this.map.getMaxZoom(), maxPitch: this.map.getMaxPitch(), fov: this.map.getVerticalFieldOfView() };
+      this.map.setMaxZoom(24.5);
+      this.map.setMaxPitch(85);
+      this.sceneYaw = 0;
+      this.sceneLast = 0;
     }
     e.mode(mode as any, args as any, { durationMs });
     // from exactly where the map's camera was: one move, no cut
     if (first) e.takeBackCamera(durationMs, fromPose ?? undefined);
     this.studioMode = mode;
+  }
+
+  /** Per frame in a scene: the engine moves the car and its camera; the map's camera goes along. */
+  private stepMapScene(now: number): void {
+    const e = this.engine;
+    if (!e || !this.pos) return;
+    const dtMs = this.sceneLast ? Math.min(100, now - this.sceneLast) : 16.7;
+    this.sceneLast = now;
+    const tt = this.rig.turntable;
+    tt.rotation.y = this.sceneYaw;
+    e.stepScene(dtMs);
+    this.sceneYaw = tt.rotation.y;
+    tt.rotation.y = 0;
+    e.headunitStage.group.position.set(0, 0, 0);
+    if (this.sceneLeaving) return; // on the way back the map flies its own camera
+    // the scene camera in the rig's frame (the rig at the car group's origin), the spin turned
+    // into an orbit; then into local metres around the car and on to the map
+    const eye = this.vEye.copy(e.studioCamera.position);
+    const look = this.vLook.copy(e.getCameraTarget());
+    if (this.sceneYaw) { eye.applyAxisAngle(this.yAxis, -this.sceneYaw); look.applyAxisAngle(this.yAxis, -this.sceneYaw); }
+    const car = this.carGroup;
+    car.rotation.set(0, (this.heading * Math.PI) / 180, 0);
+    car.scale.set(-this.prefs.scale, this.prefs.scale, this.prefs.scale);
+    car.updateMatrixWorld(true);
+    eye.applyMatrix4(car.matrixWorld);
+    look.applyMatrix4(car.matrixWorld);
+    // never under the street: the map cannot look up from below the ground
+    eye.y = Math.max(0.6, eye.y);
+    const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);
+    const ll = (v: THREE.Vector3) => new maplibregl.LngLat(this.pos![0] + v.x / (111320 * cosLat), this.pos![1] + v.z / 110540);
+    const fov = e.studioCamera.fov;
+    if (Math.abs(this.map.getVerticalFieldOfView() - fov) > 0.2) this.map.setVerticalFieldOfView(fov);
+    try {
+      const o = this.map.calculateCameraOptionsFromTo(ll(eye), eye.y, ll(look), look.y);
+      this.map.jumpTo({ ...o, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+    } catch { /* a degenerate pose (eye on the target): keep the last one */ }
   }
 
   /** New doors / belts / sensors for the scene on screen, without moving its camera. */
@@ -401,48 +461,46 @@ export class AstraCarLayer implements CustomLayerInterface {
   }
 
   /**
-   * Back to the map: the studio camera flies to [toPose] (the map's chase camera), then the rig
-   * returns under the car and every studio-only part is hidden again.
+   * Back to driving: the car's scene winds down (doors close, the roof turns solid again) while
+   * [flyBack] moves the map's camera back behind the car; then the car is its batched driving self.
    */
-  async leaveStudio(durationMs = 0, toPose?: CameraPose | null): Promise<void> {
+  async leaveStudio(durationMs = 0, flyBack?: () => Promise<void>): Promise<void> {
     const e = this.engine;
     if (!e || !this.studioMode) return;
     e.mode('nav_drive' as any, undefined, { durationMs });
-    e.headunitStage.group.visible = false; // its studio road has no place on the way to the map
-    await e.handoverCamera(toPose ? durationMs : 0, toPose ?? undefined);
+    this.sceneLeaving = true;
+    if (this.savedCam) this.map.setVerticalFieldOfView(this.savedCam.fov);
+    try {
+      if (flyBack) await flyBack();
+    } finally {
+      this.sceneLeaving = false;
+    }
     if (!this.studioMode) return;
-    e.setQuality({ qualityTier: 'balanced' });
+    await e.handoverCamera(0);
     const root = this.rig.root;
-    this.carGroup.add(root);
     root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.scale.set(1, 1, 1);
     this.rig.turntable.rotation.set(0, 0, 0);
     this.rig.turntable.position.set(0, 0, 0);
     this.rig.setCabinReveal(0);
     this.rig.signals.setVisible(false);
     this.rig.seatbelts.group.visible = false;
-    this.rig.contactShadow.visible = true; // the map LOD hides it; on the map it grounds the car
-    // its nav_drive shows a studio road + arrow under the car: the map is the road here
     e.headunitStage.group.visible = false;
     e.rearCam.setVisible(false);
+    e.setLod('map');
+    this.rig.contactShadow.visible = true; // the map LOD hides it; on the map it grounds the car
     e.setMapMarkerVisible(false); // the map has its own arrow under the car (this.ember)
     this.batch?.setActive(true);
+    if (this.savedCam) {
+      this.map.setMaxPitch(this.savedCam.maxPitch);
+      this.map.setMaxZoom(this.savedCam.maxZoom);
+      this.savedCam = null;
+    }
+    this.sceneYaw = 0;
     this.studioMode = null;
     this.studioLast = 0;
   }
 
   render(gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
-    if (this.studioMode && this.engine) {
-      const now = performance.now();
-      const dtMs = this.studioLast ? Math.min(100, now - this.studioLast) : 16.7;
-      this.studioLast = now;
-      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
-      this.renderer.resetState();
-      this.renderer.setViewport(0, 0, w, h);
-      this.engine.setAspect(w / h);
-      this.engine.renderStudio(this.renderer, dtMs, w, h);
-      this.renderer.resetState();
-      return;
-    }
     if (!this.pos) return;
     const main = this.mMain.fromArray(args.defaultProjectionData.mainMatrix as unknown as number[]);
     // Float32 on the GPU has ~1 m of precision at mercator scale: the whole map->metres step is
@@ -474,7 +532,7 @@ export class AstraCarLayer implements CustomLayerInterface {
       w.obj.visible = w.far || east * east + north * north < 350 * 350;
     }
 
-    for (const g of this.glows) g.mesh.visible = g.u.value > 0.003;
+    if (!this.studioMode) for (const g of this.glows) g.mesh.visible = g.u.value > 0.003;
 
     const proj = main.multiply(frame);
     this.camera.projectionMatrix.copy(proj);
@@ -487,7 +545,47 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.renderer.clearDepth();
     this.renderer.render(this.scene, this.camera);
     this.stats.calls = this.renderer.info.render.calls;
+    if (!this.warmed) {
+      if (!this.firstDrawAt) this.firstDrawAt = performance.now();
+      else if (performance.now() - this.firstDrawAt > 5000) this.warmScenes();
+    }
     this.stats.triangles = this.renderer.info.render.triangles;
+  }
+
+  private warmed = false;
+  private firstDrawAt = 0;
+  /**
+   * Once, a few seconds after the map is up: the scenes' parts (cabin, belts, door glows, sensor
+   * arcs, guide lines) get their shaders built now, in the background where the GPU allows it,
+   * so the first door or belt scene starts without a stall. They are shown only for the call.
+   */
+  private warmScenes(): void {
+    this.warmed = true;
+    const e = this.engine;
+    if (!e || this.studioMode) return;
+    try {
+      this.batch?.setActive(false);
+      e.setLod('mapScene');
+      this.rig.seatbelts.group.visible = true;
+      this.rig.signals.setVisible(true);
+      e.rearCam.setVisible(true);
+      e.headunitStage.group.visible = true;
+      e.headunitStage.setOnMap(true);
+      for (const g of this.glows) g.mesh.visible = true;
+      void this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+    } catch (err) {
+      console.log(`[drive] warm failed: ${(err as Error).message}`);
+    } finally {
+      e.headunitStage.group.visible = false;
+      e.rearCam.setVisible(false);
+      this.rig.signals.setVisible(false);
+      this.rig.seatbelts.group.visible = false;
+      e.setLod('map');
+      this.rig.contactShadow.visible = true;
+      e.setMapMarkerVisible(false);
+      this.batch?.setActive(true);
+      this.renderer.resetState();
+    }
   }
 
   /** Draw calls and triangles of the car's last frame (for the perf log). */

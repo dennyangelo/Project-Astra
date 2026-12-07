@@ -412,6 +412,8 @@ function init() {
     maxAnisotropy: maxAniso,
     initialPrefs: bridge.prefs,
     mobileOptimized: true,
+    // the same car as on the map: its paint and materials, so a popup and the nav look alike
+    lod: 'mapScene',
   });
   engine.setAspect(w / h);
   if (bridge.mode) {

@@ -43,6 +43,11 @@ export interface HeadunitStageRig {
   group: THREE.Group;
   update: (state: HeadunitStageState) => void;
   setAccentColor: (hex: string) => void;
+  /**
+   * On the map the real street is the road: the studio's ground, guide pylons and its own arrow
+   * stay hidden; the stoplight gantry and the turning trajectory still show.
+   */
+  setOnMap: (on: boolean) => void;
   dispose: () => void;
 }
 
@@ -791,8 +796,14 @@ export function buildHeadunitStage(
   const _pureWhite = new THREE.Color('#FFFFFF');
   const _instColor = new THREE.Color();
 
+  let onMap = false;
   return {
     group,
+    setOnMap(on: boolean) {
+      onMap = on;
+      if (on) { arrowMesh.visible = false; roadMesh.visible = false; poleInst.visible = false; beaconInst.visible = false; }
+      else roadMesh.visible = true;
+    },
     setAccentColor(hex: string) {
       accentColor.set(hex || '#FF2B14');
       _redColor.copy(accentColor);
@@ -802,7 +813,7 @@ export function buildHeadunitStage(
     },
     update(state: HeadunitStageState) {
       // Forward navigation arrow + warm ember halo
-      arrowMesh.visible = state.arrowVisibility > 0.005;
+      arrowMesh.visible = !onMap && state.arrowVisibility > 0.005;
       arrowMesh.position.x = state.carLateralX;
       arrowMat.uniforms.uVisibility.value = state.arrowVisibility;
       arrowMat.uniforms.uEnergy.value = state.arrowEnergy;
@@ -827,7 +838,7 @@ export function buildHeadunitStage(
       roadMat.uniforms.uMusicPhase.value = state.musicPhase;
 
       // Scrolling Obsidian Highway Light Pylons (ultra-smooth Red <-> White wave per lamppost in Music Mode!)
-      const showPylons = roadVis > 0.02;
+      const showPylons = !onMap && roadVis > 0.02;
       poleInst.visible = showPylons;
       beaconInst.visible = showPylons;
       if (showPylons) {

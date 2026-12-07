@@ -5295,8 +5295,10 @@ export function buildAstraStation(
       new THREE.PlaneGeometry(2.65, 7.6),
       headlightBeamMat
     );
-    beamMesh.rotation.x = -Math.PI / 2;
-    beamMesh.position.set(side * 0.62, 0.018, 5.95);
+    // flat on the road, the texture's near end (its bright part) at the bumper: rotated half a
+    // turn in its plane, else the bright end lands ~10 m ahead and the glow floats off the car
+    beamMesh.rotation.set(-Math.PI / 2, 0, Math.PI);
+    beamMesh.position.set(side * 0.62, 0.018, 5.4);
     beamMesh.renderOrder = 1;
     headlightBeamGroup.add(beamMesh);
   }
@@ -5335,8 +5337,9 @@ export function buildAstraStation(
     new THREE.PlaneGeometry(3.4, 3.8),
     rearBrakePoolMat
   );
-  rearBrakePoolMesh.rotation.x = -Math.PI / 2;
-  rearBrakePoolMesh.position.set(0, 0.019, -3.72);
+  // the canvas's lamp spots (near its top) at the rear bumper, not 5 m behind it
+  rearBrakePoolMesh.rotation.set(-Math.PI / 2, 0, Math.PI);
+  rearBrakePoolMesh.position.set(0, 0.019, -3.55);
   rearBrakePoolMesh.renderOrder = 1;
   turntable.add(rearBrakePoolMesh);
 

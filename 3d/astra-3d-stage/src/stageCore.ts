@@ -35,7 +35,13 @@ export type StageTurnSignalMode = TurnSignalModeId | 'off';
 
 export type StageQualityTier = 'high' | 'balanced';
 
-export type StageLod = 'studio' | 'map';
+/**
+ * 'studio': the scenes' own look (Physical paint, cabin, door glows) in the black studio.
+ * 'map': driving on the map (Standard paint, no cabin, no door glows).
+ * 'mapScene': a scene played on the map itself: the driving look (Standard paint, the map's
+ * lights), with the cabin and the door glows the scenes need. One car, one shading everywhere.
+ */
+export type StageLod = 'studio' | 'map' | 'mapScene';
 
 export type StageAmbientMode = 'day' | 'dusk' | 'night';
 
@@ -157,6 +163,13 @@ export interface AstraStageEngine {
   readonly quality: Required<StageQualityOptions>;
   /** Advances kinematics, lights, wheels, doors, belts, PDC, and rearCam without rendering */
   update: (dtMs: number, patch?: Partial<StageBridgeState>) => void;
+  /**
+   * A scene on the map: advances everything [update] does plus the scene's camera, without
+   * drawing the studio. The caller draws the rig with the map and follows [studioCamera].
+   */
+  stepScene: (dtMs: number) => void;
+  /** Where the scene's camera looks (its target), in the rig's frame. */
+  getCameraTarget: () => THREE.Vector3;
   /** Renders studioScene with camera director & optional motion blur pass */
   renderStudio: (
     renderer: THREE.WebGLRenderer,
@@ -741,11 +754,12 @@ export function createAstraStageEngine(
   function applyLod(lod: StageLod) {
     activeLod = lod;
     const isMap = lod === 'map';
+    const standard = lod !== 'studio';
     if (cabinInteriorObj) {
       cabinInteriorObj.visible = !isMap;
     }
+    if (standard) standardCache.forEach((std, phys) => std.color.copy(phys.color));
     if (isMap) {
-      standardCache.forEach((std, phys) => std.color.copy(phys.color));
       for (let i = 0; i < doorGlowMeshes.length; i++) {
         doorGlowMeshes[i].visible = false;
       }
@@ -759,7 +773,7 @@ export function createAstraStageEngine(
     }
     for (let i = 0; i < lodMaterialSlots.length; i++) {
       const slot = lodMaterialSlots[i];
-      const nextMat = isMap ? slot.standard : slot.physical;
+      const nextMat = standard ? slot.standard : slot.physical;
       if (slot.index < 0) {
         slot.mesh.material = nextMat;
       } else {
@@ -767,8 +781,8 @@ export function createAstraStageEngine(
       }
     }
   }
-  if (activeLod === 'map') {
-    applyLod('map');
+  if (activeLod !== 'studio') {
+    applyLod(activeLod);
   }
 
   studioScene.add(station.root);
@@ -1245,7 +1259,7 @@ export function createAstraStageEngine(
         );
         part.glow.setIntensity(glowStr);
         part.glow.setPhase(glowPhase);
-        const showGlow = activeLod === 'studio' && glowStr > 0.01;
+        const showGlow = activeLod !== 'map' && glowStr > 0.01;
         part.glow.coreMaterial.visible = showGlow;
         part.glow.haloMaterial.visible = showGlow;
         part.glow.panelAuraMaterial.visible = showGlow;
@@ -1465,6 +1479,11 @@ export function createAstraStageEngine(
       const quad = new THREE.Mesh(blurQuadGeo, blurMat);
       blurScene.add(quad);
     }
+  }
+
+  function stepScene(dtMs: number) {
+    update(dtMs);
+    updateStudioCamera(Math.min(0.05, Math.max(0.0005, dtMs / 1000)));
   }
 
   function renderStudio(
@@ -1723,6 +1742,8 @@ export function createAstraStageEngine(
     prefs,
     quality,
     update,
+    stepScene,
+    getCameraTarget: () => camTarget,
     renderStudio,
     mode,
     getActiveMode: () => activeMode,

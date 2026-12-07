@@ -533,7 +533,8 @@ function frame(now: number): void {
   lastNow = now;
   car.step(now);
   updateGuidance(now);
-  if (car.pos && view === 'follow' && !flying) followCamera(dt);
+  // in a scene the scene drives the map's camera (carLayer.stepMapScene)
+  if (car.pos && view === 'follow' && !flying && !car.studioMode) followCamera(dt);
   if (destPlate) car.faceCamera(destPlate);
   if (emergency) updateEmergencyGuide(emergency, now, emergencySide);
   pulseDestination(now);
@@ -1242,6 +1243,22 @@ function tilesReady(maxMs: number): Promise<void> {
   });
 }
 
+/** The map's camera back behind the car, where followCamera takes it on from. */
+async function flyToChase(ms: number): Promise<void> {
+  if (!car.pos) return;
+  camBearing = car.heading;
+  const h = map.getContainer().clientHeight;
+  flying = true;
+  try {
+    await easeCam({
+      center: offset(car.pos, camBearing, camOffsetM) as any, zoom: Math.min(camZoom, 22), bearing: camBearing, pitch: Math.min(camPitch, 80),
+      padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 }, duration: ms,
+    } as any);
+  } finally {
+    flying = false;
+  }
+}
+
 function veil(to: number, ms: number): Promise<void> {
   map.setPaintProperty('veil', 'background-opacity-transition' as any, { duration: Math.max(0, ms), delay: 0 });
   map.setPaintProperty('veil', 'background-opacity', to);
@@ -1266,24 +1283,17 @@ async function runScenes(): Promise<void> {
       }
       const d = prefs.transitionMs;
       if (want.mode === 'nav_drive') {
-        // the buildings come back under the veil, while the camera flies: a layer that was hidden
-        // has to be rebuilt from its tiles, and done after the fade it popped in
-        map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
+        // the scene camera flies back to the chase camera, the map's camera with it
         setView('follow');
-        await Promise.all([car.leaveStudio(d, car.cameraPose()), tilesReady(d + 1200)]);
-        car.hideWorld = false;
+        await car.leaveStudio(d, () => flyToChase(d));
         document.body.dataset.studio = '0';
-        await veil(0, d * 0.7);
       } else if (car.studioMode) {
         // scene -> scene: the engine's own camera move
         car.enterStudio(want.mode, want.args, d);
         await new Promise((r) => setTimeout(r, d * 0.5));
       } else {
+        // the scene plays on the map: the streets and buildings stay around the car
         document.body.dataset.studio = '1';
-        await veil(1, d * 0.3);
-        car.hideWorld = true;
-        // the map is behind the scene now: its heaviest layer can rest
-        map.setLayoutProperty('astra-buildings', 'visibility', 'none');
         car.enterStudio(want.mode, want.args, d, car.cameraPose());
         await new Promise((r) => setTimeout(r, d * 0.5));
       }
@@ -1291,6 +1301,7 @@ async function runScenes(): Promise<void> {
   } catch (e) {
     log(`scene failed: ${(e as Error).message}`);
     void veil(0, 200);
+    car.hideWorld = false;
   } finally {
     sceneBusy = false;
   }
