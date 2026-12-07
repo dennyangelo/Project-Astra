@@ -152,6 +152,22 @@ object PhoneMedia {
      * [positionMs] is the target of a seek bar drag; the 10 second steps work
      * from wherever the player is now, so a slightly stale title never matters.
      */
+    /** YouTube and YouTube Music: when the car went on with one, the phone's other one pauses. */
+    private val YOUTUBE_PAIR = setOf("com.google.android.youtube", "com.google.android.apps.youtube.music")
+
+    /** The driver chose [app] on the car: of the two YouTube apps, pause the other one here. */
+    fun keepOnly(app: String) = main.post {
+        if (app !in YOUTUBE_PAIR) return@post
+        val m = manager ?: return@post
+        val listener = ComponentName(appContext ?: return@post, PhoneNotificationListener::class.java)
+        runCatching {
+            m.getActiveSessions(listener)
+                .filter { it.packageName in YOUTUBE_PAIR && it.packageName != app }
+                .filter { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+                .forEach { it.transportControls.pause() }
+        }
+    }
+
     fun key(key: PhoneMediaKey.Key, positionMs: Long = 0) = main.post {
         val c = controller ?: return@post
         val controls = c.transportControls

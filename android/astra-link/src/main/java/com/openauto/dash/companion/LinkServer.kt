@@ -37,6 +37,7 @@ import com.openauto.dash.link.CarNotices
 import com.openauto.dash.link.FuelReport
 import com.openauto.dash.link.FuelSync
 import com.openauto.dash.link.PhoneAbilities
+import com.openauto.dash.link.MediaChosen
 import com.openauto.dash.link.PhoneMediaKey
 import com.openauto.dash.link.SendText
 import com.openauto.dash.link.TextSent
@@ -700,6 +701,7 @@ object LinkServer {
             }
             is KeepClip -> RoadRecorder.active?.keep(message.reason)
             is PhoneMediaKey -> PhoneMedia.key(message.key, message.positionMs)
+            is MediaChosen -> PhoneMedia.keepOnly(message.app)
             is com.openauto.dash.link.RemoteCarSim -> if (!message.fromPhone) _remoteCarSim.value = message
             // A car paired by typing its code came without a name: its own, once it says it.
             is Hello -> PairedUnits.nameTyped(context, link.pairingId, message.deviceName)

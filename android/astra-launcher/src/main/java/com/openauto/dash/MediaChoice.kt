@@ -123,6 +123,8 @@ internal object MediaChoice {
             lastAlone = a.playing
         }
         _chosen.value = keep
+        // the phone pauses its own copy of the other one (two ways: the car and the phone agree)
+        runCatching { PhoneLink.send(com.openauto.dash.link.MediaChosen(keep)) }
     }
 }
 

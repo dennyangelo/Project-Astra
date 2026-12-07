@@ -849,6 +849,15 @@ data class OpenMedia(
 data object WazeStop : LinkMessage
 
 /**
+ * Head unit → phone: the driver chose to go on with [app] (YouTube or YouTube Music) when both
+ * wanted to play. The phone pauses its own copy of the other one, so the two never play through
+ * each other on either side. An older companion skips it.
+ */
+@Serializable
+@SerialName("media_chosen")
+data class MediaChosen(val app: String) : LinkMessage
+
+/**
  * Phone → head unit: a road report seen on the phone, in Flitsmeister's or
  * Waze's notification or on their screen ([TrafficText] read it): a camera,
  * the police, a hazard. [kind] is a [TrafficKind] name; [distanceM] how far
