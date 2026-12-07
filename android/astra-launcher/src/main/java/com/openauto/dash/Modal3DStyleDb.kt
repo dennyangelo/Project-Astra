@@ -73,8 +73,10 @@ internal object Modal3DStyleDb {
         ensureLoaded(context)
         val raw = transform(_style.value)
         val next = raw.copy(plateText = raw.plateText.uppercase().take(10))
+        val carChanged = next.sanitizedPlate() != _style.value.sanitizedPlate() || next.carColorHex != _style.value.carColorHex
         _style.value = next
         writeRow(context.applicationContext, next)
+        if (carChanged) AstraDrive.carStyleChanged()
     }
 
     @Synchronized

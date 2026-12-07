@@ -1601,8 +1601,8 @@ object PhoneLink {
             musicLights = p[AstraDrive.MUSIC_LIGHTS],
             ambientMode = p[AstraDrive.AMBIENT_MODE] ?: "auto",
             carScale = p[AstraDrive.CAR_SCALE],
-            paint = p[AstraDrive.PAINT] ?: "#0d1016",
-            plate = p[AstraDrive.PLATE] ?: "MAXIMUS",
+            paint = AstraDrive.paint(context),
+            plate = AstraDrive.plate(context),
             fromPhone = false
         )
     }
@@ -1654,8 +1654,8 @@ object PhoneLink {
             if (kotlin.math.abs(p[AstraDrive.MUSIC_LIGHTS] - msg.musicLights) > 0.01f) AstraDrive.set(context, AstraDrive.MUSIC_LIGHTS, msg.musicLights)
             if ((p[AstraDrive.AMBIENT_MODE] ?: "auto") != msg.ambientMode) AstraDrive.set(context, AstraDrive.AMBIENT_MODE, msg.ambientMode)
             if (kotlin.math.abs(p[AstraDrive.CAR_SCALE] - msg.carScale) > 0.05f) AstraDrive.set(context, AstraDrive.CAR_SCALE, msg.carScale)
-            if ((p[AstraDrive.PAINT] ?: "#0d1016") != msg.paint) AstraDrive.set(context, AstraDrive.PAINT, msg.paint)
-            if ((p[AstraDrive.PLATE] ?: "MAXIMUS") != msg.plate) AstraDrive.set(context, AstraDrive.PLATE, msg.plate)
+            if (AstraDrive.paint(context) != msg.paint) AstraDrive.set(context, AstraDrive.PAINT, msg.paint)
+            if (AstraDrive.plate(context) != msg.plate) AstraDrive.set(context, AstraDrive.PLATE, msg.plate)
         } finally {
             applyingRemoteSim = false
         }

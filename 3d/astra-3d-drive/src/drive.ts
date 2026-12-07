@@ -263,11 +263,29 @@ function addOwnLayers(): void {
   map.addSource('route', { type: 'geojson', data: emptyFc(), lineMetrics: true });
   map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 8, 19, 46, 21, 120], 'line-opacity': 0.22, 'line-blur': 10 } }, beforeLabels);
+  // a black edge between the glow and the core: on a map of red neon streets the route is the one
+  // line with a hard dark outline, so it reads first at a glance
+  map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#000000', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 5, 19, 26, 21, 70], 'line-opacity': 0.85 } }, beforeLabels);
   map.addLayer({ id: 'route-core', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2.5, 19, 16, 21, 44], 'line-opacity': 0.95 } }, beforeLabels);
   // a white-hot centre: on a map of red roads the route still reads first
   map.addLayer({ id: 'route-heart', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#ffd9d4', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 0.8, 19, 4, 21, 9], 'line-opacity': 0.85, 'line-blur': 0.6 } }, beforeLabels);
+    paint: { 'line-color': '#ffe6e2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 19, 5.5, 21, 13], 'line-opacity': 0.95, 'line-blur': 0.5 } }, beforeLabels);
+  // the next turn, drawn on the road: a white arrow along the route through the corner, with a
+  // black edge and an arrowhead where the turn ends (filled from updateGuidance, 400 m before it)
+  map.addSource('route-turn', { type: 'geojson', data: emptyFc() });
+  map.addLayer({ id: 'route-turn-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
+    layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': '#000000', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 5, 19, 22, 21, 58], 'line-opacity': 0.9 } }, beforeLabels);
+  map.addLayer({ id: 'route-turn-head-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'Polygon'],
+    layout: { 'line-join': 'round' },
+    paint: { 'line-color': '#000000', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 19, 4, 21, 10], 'line-opacity': 0.9 } }, beforeLabels);
+  map.addLayer({ id: 'route-turn', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
+    layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 3, 19, 14, 21, 38] } }, beforeLabels);
+  map.addLayer({ id: 'route-turn-head', type: 'fill', source: 'route-turn', filter: ['==', ['geometry-type'], 'Polygon'],
+    paint: { 'fill-color': '#ffffff', 'fill-antialias': true } }, beforeLabels);
 
   // neon: every street a lit tube (a thin bright core in a glow), under the route; it is also
   // what pulses on the music. Two line layers: two draws per tile.
@@ -415,12 +433,6 @@ async function startMap(): Promise<void> {
     setZoomBias(map.getZoom() - baseZoomTarget());
     camZoom = map.getZoom(); camBearing = map.getBearing(); camPitch = map.getPitch();
   });
-  const step = (d: number) => () => {
-    if (view === 'follow') setZoomBias(zoomBias + d);
-    else void easeCam({ zoom: map.getZoom() + d, duration: 350 });
-  };
-  document.getElementById('zoomIn')!.addEventListener('click', step(1));
-  document.getElementById('zoomOut')!.addEventListener('click', step(-1));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -776,6 +788,7 @@ function setRoute(line: LngLat[], osrmSteps: any[]): void {
   route = new RouteLine(line);
   alongM = 0;
   car.arrows.setRoute(line);
+  showTurnArrow(null);
   car.pulse();
   let cum = 0;
   steps = [];
@@ -831,6 +844,9 @@ function updateGuidance(now: number): void {
   const next = steps.find((s) => s.at > alongM + 3);
   const leftM = route.length - alongM;
   if (leftM < 25 && destination) arrive();
+  // every step the card shows with a bend in it (also "continue right" / "new name left")
+  const bends = !!next && (/turn|fork|ramp|end of road|roundabout|rotary|merge/.test(next.type) || /left|right/.test(next.modifier ?? ''));
+  showTurnArrow(next && bends && next.type !== 'arrive' && next.at - alongM < 400 ? next.at : null);
   if (next) {
     const dist = next.at - alongM;
     renderManeuver(next, dist);
@@ -852,6 +868,32 @@ function updateGuidance(now: number): void {
   void now;
 }
 
+/** The route through the turn at [atM] (metres along it) as a white arrow on the road; null hides it. */
+let turnArrowAt: number | null = null;
+function showTurnArrow(atM: number | null): void {
+  if (atM === turnArrowAt) return;
+  turnArrowAt = atM;
+  const src = map.getSource('route-turn') as GeoJSONSource | undefined;
+  if (!src) return;
+  if (atM == null || !route) { src.setData(emptyFc()); return; }
+  const from = Math.max(0, atM - 32);
+  const to = Math.min(route.length, atM + 22);
+  const pts: LngLat[] = [];
+  for (let m = from; m < to - 5; m += 2) pts.push(route.at(m).p);
+  if (pts.length < 2) { src.setData(emptyFc()); return; }
+  // the head: a triangle from the shaft's end, 7 m long and 8 m across, pointing along the road
+  const base = route.at(to - 5).p;
+  const b = bearingDeg(route.at(to - 9).p, route.at(to).p);
+  pts.push(base);
+  const tip = offset(base, b, 7);
+  const l = offset(base, b - 90, 4);
+  const r = offset(base, b + 90, 4);
+  src.setData({ type: 'FeatureCollection', features: [
+    { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts } },
+    { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[l, tip, r, l]] } },
+  ] });
+}
+
 function arrive(): void {
   toast('Bestemming bereikt');
   endRoute();
@@ -865,6 +907,7 @@ function endRoute(): void {
   for (const l of lamps) car.remove(l.obj);
   lamps = [];
   (map.getSource('route') as GeoJSONSource)?.setData(emptyFc());
+  showTurnArrow(null);
   document.body.dataset.routing = '0';
   if (!car.canIndicators) car.inputs.turnLeft = car.inputs.turnRight = false;
   destination = null;

@@ -38,11 +38,6 @@
   body[data-routing="1"] #eta { display: block; }
   .pill { padding: 12px 18px; font-size: 16px; display: flex; align-items: center; }
   #recenter { display: none; margin-left: auto; }
-  /* zoom: + and - on the right, also while following (the camera keeps following, closer or further) */
-  #zoom { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; overflow: hidden; }
-  #zoom div { width: 58px; height: 58px; display: flex; align-items: center; justify-content: center; font: 300 34px/1 system-ui, sans-serif; color: #fff; transition: background .15s; }
-  #zoom div:active { background: rgba(255,26,18,.25); }
-  #zoom div + div { border-top: 1px solid #1c1d21; }
   /* the car simulator is on: what the map shows is not the car */
   #sim { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 70; display: none;
     padding: 4px 14px; border-radius: 999px; background: #ff1a12; color: #fff; font: 700 13px/1.4 system-ui, sans-serif; letter-spacing: 2px;
@@ -73,7 +68,7 @@
   #climate .tags { display: flex; gap: 6px; }
   #climate .tags b { font: 700 11px/1 system-ui, sans-serif; letter-spacing: 1px; padding: 4px 7px; border-radius: 999px; color: #9a9aa2; border: 1px solid #2a2a2e; }
   #climate .tags b.on { color: #fff; border-color: #ff1a12; background: rgba(255, 26, 18, .18); }
-  #maneuver, #lanes, #search, #searchBtn, #bottom, #zoom, #blur { transition: opacity .45s cubic-bezier(.4,0,.2,1); }
+  #maneuver, #lanes, #search, #searchBtn, #bottom, #blur { transition: opacity .45s cubic-bezier(.4,0,.2,1); }
   body[data-studio="1"] #maneuver, body[data-studio="1"] #lanes, body[data-studio="1"] #search,
   body[data-studio="1"] #searchBtn, body[data-studio="1"] #bottom, body[data-studio="1"] #zoom, body[data-studio="1"] #blur { opacity: 0; pointer-events: none; }
   /* the GTA circle: only the map and the car */
@@ -98,7 +93,6 @@
     <div id="stop" class="card pill">Stop</div>
     <div id="recenter" class="card pill">Volg auto</div>
   </div>
-  <div id="zoom" class="card"><div id="zoomIn">+</div><div id="zoomOut">&minus;</div></div>
   <div id="toast" class="card"></div>
   <div id="climate" class="card"><div class="t" id="climL"></div><div class="mid"><div class="fan" id="climFan"></div><div class="tags" id="climTags"></div></div><div class="t" id="climR"></div></div>
   <script src="drive.js"></script>

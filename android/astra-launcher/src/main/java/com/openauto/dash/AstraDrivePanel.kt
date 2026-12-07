@@ -149,9 +149,38 @@ internal object AstraDrive {
         // the only map: always on (the stored switch from before is not read any more)
         _enabled.value = true
         _scenes.value = prefs(context)[SCENES]
+        // once: a plate or paint set on the map before they became one setting moves to the scenes'
+        runCatching {
+            val p = prefs(context)
+            if (!p.contains(PLATE.name) && !p.contains(PAINT.name)) return@runCatching
+            val style = Modal3DStyleDb.current(context)
+            val oldPlate = p[PLATE]?.trim().orEmpty()
+            val oldPaint = p[PAINT].orEmpty()
+            if (oldPlate.isNotEmpty() && oldPlate != Modal3DStyle.DEFAULT_PLATE && style.plateText == Modal3DStyle.DEFAULT_PLATE) {
+                Modal3DStyleDb.update(context) { it.copy(plateText = oldPlate) }
+            }
+            if (oldPaint.isNotEmpty() && oldPaint != "#0d1016" && style.carColorHex == "#0d1016") {
+                Modal3DStyleDb.update(context) { it.copy(carColorHex = oldPaint) }
+            }
+            p.edit().remove(PLATE.name).remove(PAINT.name).apply()
+        }
+    }
+
+    /**
+     * The car's plate and paint are one setting for the whole car: the map's Astra and every 3D
+     * scene (doors, belts, PDC) read them from [Modal3DStyleDb], so they can never differ.
+     */
+    fun plate(context: Context): String = Modal3DStyleDb.current(context).sanitizedPlate()
+    fun paint(context: Context): String = Modal3DStyleDb.current(context).carColorHex
+
+    /** The scenes' style changed (plate, paint): the map car follows. */
+    internal fun carStyleChanged() {
+        appContext?.let { queue("prefs", "AstraDrive.setPrefs(${prefsJson(it)})") }
     }
 
     fun <T> set(context: Context, key: PrefKey<T>, value: T) {
+        if (key === PLATE) { Modal3DStyleDb.update(context) { it.copy(plateText = value as String) }; return }
+        if (key === PAINT) { Modal3DStyleDb.update(context) { it.copy(carColorHex = value as String) }; return }
         prefs(context).edit().put(key, value).apply()
 
         if (key === SCENES) _scenes.value = value as Boolean
@@ -178,8 +207,8 @@ internal object AstraDrive {
             .put("zoomSlow", zoom)
             .put("zoomFast", zoom - 1.0)
             .put("carScale", p[CAR_SCALE].toDouble())
-            .put("plate", p[PLATE] ?: "")
-            .put("paint", p[PAINT] ?: "#0d1016")
+            .put("plate", plate(context))
+            .put("paint", paint(context))
             .put("buildingColor", p[BUILDING_COLOR] ?: "astra")
             .put("routeColor", p[ROUTE_COLOR] ?: "#ff1a12")
             .put("musicLights", p[MUSIC_LIGHTS].toDouble())

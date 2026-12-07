@@ -111,8 +111,8 @@ internal fun AstraDriveSettingsPane() {
     DCard {
         DSlider("Car size", "The Astra's size on the map (1 = true to scale).",
             p[AstraDrive.CAR_SCALE], 1f..3.5f, { "%.1f×".format(it) }) { AstraDrive.set(context, AstraDrive.CAR_SCALE, it) }
-        DSwatches("Paint", PAINTS, p[AstraDrive.PAINT] ?: "#0d1016") { AstraDrive.set(context, AstraDrive.PAINT, it) }
-        var plate by remember { mutableStateOf(p[AstraDrive.PLATE] ?: "") }
+        DSwatches("Paint", PAINTS, AstraDrive.paint(context)) { AstraDrive.set(context, AstraDrive.PAINT, it) }
+        var plate by remember { mutableStateOf(AstraDrive.plate(context)) }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text("Number plate", color = DTextHi, fontSize = 15.sp)
             Spacer(Modifier.height(6.dp))
