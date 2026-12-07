@@ -88,10 +88,14 @@ internal object AstraDrive {
     val PAINT = PrefKey.Text("paint", "#0d1016")
     /** "astra" = dark red, brighter with height (the old map's look); else one colour. */
     val BUILDING_COLOR = PrefKey.Text("buildings", "astra")
-    val ROUTE_COLOR = PrefKey.Text("route_color", "#ff1a12")
+    val ROUTE_COLOR = PrefKey.Text("route_color", "#f4f4f5")
     val MUSIC_LIGHTS = PrefKey.FloatKey("music_lights", 0.7f)
     val MAP_THEME = PrefKey.Text("map_theme", "astra")
     val MAP_MUSIC = PrefKey.FloatKey("map_music", 0f)
+    /** Ad Astra: while music plays loud enough, the sky over the map opens into space. */
+    val AD_ASTRA = PrefKey.Bool("ad_astra", false)
+    /** 0..1: how readily music counts for Ad Astra (1 = soft music too, 0 = loud music only). */
+    val AD_ASTRA_SENS = PrefKey.FloatKey("ad_astra_sens", 0.5f)
     val AMBIENT_MODE = PrefKey.Text("ambient_mode", "auto")
     val TRAFFIC_LIGHTS = PrefKey.Bool("traffic_lights", true)
     val REPORTS = PrefKey.Bool("reports", true)
@@ -189,9 +193,9 @@ internal object AstraDrive {
 
         if (key === SCENES) _scenes.value = value as Boolean
         _changes.value++
-        if (key === MUSIC_LIGHTS || key === MAP_MUSIC) {
+        if (key === MUSIC_LIGHTS || key === MAP_MUSIC || key === AD_ASTRA) {
             val p = prefs(context)
-            if (p[MUSIC_LIGHTS] > 0.01f || p[MAP_MUSIC] > 0.01f) {
+            if (wantsBeat(p)) {
                 if (host != null) beat.start(context)
             } else {
                 beat.stop()
@@ -199,6 +203,9 @@ internal object AstraDrive {
         }
         appContext?.let { queue("prefs", "AstraDrive.setPrefs(${prefsJson(it)})") }
     }
+
+    /** Something listens to the music: the tail lights, the road glow or Ad Astra. */
+    private fun wantsBeat(p: SharedPreferences): Boolean = p[MUSIC_LIGHTS] > 0.01f || p[MAP_MUSIC] > 0.01f || p[AD_ASTRA]
 
     private fun prefsJson(context: Context): String {
         val p = prefs(context)
@@ -214,10 +221,12 @@ internal object AstraDrive {
             .put("plate", plate(context))
             .put("paint", paint(context))
             .put("buildingColor", p[BUILDING_COLOR] ?: "astra")
-            .put("routeColor", p[ROUTE_COLOR] ?: "#ff1a12")
+            .put("routeColor", p[ROUTE_COLOR] ?: "#f4f4f5")
             .put("musicLights", p[MUSIC_LIGHTS].toDouble())
             .put("mapTheme", p[MAP_THEME] ?: "astra")
             .put("mapMusic", p[MAP_MUSIC].toDouble())
+            .put("adAstra", p[AD_ASTRA])
+            .put("adAstraSens", p[AD_ASTRA_SENS].toDouble())
             .put("ambientMode", p[AMBIENT_MODE] ?: "auto")
             .put("trafficLights", p[TRAFFIC_LIGHTS])
             .put("showReports", p[REPORTS])
@@ -271,7 +280,7 @@ internal object AstraDrive {
         latest["frame"] = "AstraDrive.frame && AstraDrive.frame('$frame')"
         flush()
         val p = prefs(container.context)
-        if (p[MUSIC_LIGHTS] > 0f || p[MAP_MUSIC] > 0f) beat.start(container.context)
+        if (wantsBeat(p)) beat.start(container.context)
     }
 
     /** The tile's container really visible (window shown, not covered by another app's activity). */
@@ -771,11 +780,19 @@ internal object AstraDrive {
 
     // ---- the music's bass, for the tail lights -------------------------------------------------
 
-    /** The output mix's low end (40–160 Hz), 0..1 against its own recent peak, about 20 times a second. */
+    /**
+     * The output mix's low end (40–160 Hz), 0..1 against its own recent peak, about 20 times a second;
+     * and how loud it plays overall (0..1, after the volume: soft at -60 dB, full at -10 dB), smoothed
+     * (up in 0.3 s, down in 1.5 s), for Ad Astra's "music detection".
+     */
     private class Beat {
         private var viz: Visualizer? = null
         private var peak = 1f
         private var last = 0f
+        private var loud = 0f
+        private var lastLoud = 0f
+        private var lastAt = 0L
+        private val rms = Visualizer.MeasurementPeakRms()
         private var warned = false
 
         fun start(context: Context) {
@@ -784,10 +801,13 @@ internal object AstraDrive {
             viz = runCatching {
                 Visualizer(0).apply {
                     setCaptureSize(512)
+                    // as played: the loudness follows the volume (the beat is against its own peak anyway)
+                    runCatching { scalingMode = Visualizer.SCALING_MODE_AS_PLAYED }
+                    runCatching { measurementMode = Visualizer.MEASUREMENT_MODE_PEAK_RMS }
                     setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                         override fun onWaveFormDataCapture(v: Visualizer?, w: ByteArray?, rate: Int) = Unit
                         override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-                            if (fft != null) onFft(fft, samplingRate / 1000)
+                            if (fft != null) onFft(v, fft, samplingRate / 1000)
                         }
                     }, min(Visualizer.getMaxCaptureRate(), 20_000), false, true)
                     setEnabled(true)
@@ -798,10 +818,18 @@ internal object AstraDrive {
         fun stop() {
             viz?.let { runCatching { it.setEnabled(false); it.release() } }
             viz = null
-            if (last > 0f) { last = 0f; main.post { js("AstraDrive.music(0)") } }
+            loud = 0f
+            if (last > 0f || lastLoud > 0f) { last = 0f; lastLoud = 0f; main.post { js("AstraDrive.music(0, 0)") } }
         }
 
-        private fun onFft(fft: ByteArray, rateHz: Int) {
+        private fun onFft(v: Visualizer?, fft: ByteArray, rateHz: Int) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val dt = if (lastAt == 0L) 0.05f else ((now - lastAt) / 1000f).coerceIn(0.01f, 0.5f)
+            lastAt = now
+            val mb = runCatching { if (v != null && v.getMeasurementPeakRms(rms) == Visualizer.SUCCESS) rms.mRms else -9600 }.getOrDefault(-9600)
+            val target = ((mb + 6000f) / 5000f).coerceIn(0f, 1f)
+            val tau = if (target > loud) 0.3f else 1.5f
+            loud += (target - loud) * (1f - kotlin.math.exp(-dt / tau))
             // bin k is at k * rate / captureSize; real/imag pairs from index 2
             val n = fft.size / 2
             val binHz = rateHz.toFloat() / fft.size
@@ -819,10 +847,11 @@ internal object AstraDrive {
             if (count == 0) return
             val level = kotlin.math.sqrt(e / count)
             peak = max(level, peak * 0.995f).coerceAtLeast(4f)
-            val v = ((level / peak - 0.35f) / 0.65f).coerceIn(0f, 1f)
-            if (abs(v - last) < 0.05f) return
-            last = v
-            main.post { js("AstraDrive.music(${(v * 100).roundToInt() / 100.0})") }
+            val b = ((level / peak - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            if (abs(b - last) < 0.05f && abs(loud - lastLoud) < 0.02f) return
+            last = b
+            lastLoud = loud
+            main.post { js("AstraDrive.music(${(b * 100).roundToInt() / 100.0}, ${(loud * 100).roundToInt() / 100.0})") }
         }
     }
 }

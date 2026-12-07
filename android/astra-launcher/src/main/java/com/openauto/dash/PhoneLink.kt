@@ -1392,7 +1392,9 @@ object PhoneLink {
                     if (_pending.value?.id == phone.id) _pending.value = null
                     if (recentPending?.first?.id == phone.id) recentPending = null
                     val paired = PairedPhone(phone.id, phone.secret, message.deviceName, System.currentTimeMillis())
-                    updatePhones(context) { phones -> phones.filter { it.id != phone.id } + paired }
+                    // The same phone paired again takes the place of its old pairing: one entry, the
+                    // new code. Its profile (Google account, choices) goes by its name, so it stays.
+                    updatePhones(context) { phones -> phones.filter { it.id != phone.id && !samePhoneName(it.name, message.deviceName) } + paired }
                 } else {
                     // It answered, so earlier refusals were some other phone's.
                     updatePhones(context) { phones ->
@@ -1817,9 +1819,11 @@ object PhoneLink {
             ?: "Astra"
 
     private fun readPhones(context: Context): List<PairedPhone> =
-        PairingStorage.decode(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PHONES, null)).map {
-            PairedPhone(it.id, it.secret, it.name, it.pairedAt, it.forgotten, it.refusals, it.lastRefusalAt)
-        }
+        newestPairingPerName(
+            PairingStorage.decode(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PHONES, null)).map {
+                PairedPhone(it.id, it.secret, it.name, it.pairedAt, it.forgotten, it.refusals, it.lastRefusalAt)
+            }
+        )
 
     /** Changes the paired phones and saves them, as one step: the link, the UI and pairing all change them. */
     @Synchronized
@@ -1832,4 +1836,16 @@ object PhoneLink {
         _phones.value = phones
         wake.update { it + 1 }
     }
+}
+
+/** Two pairings are one phone when the phone gave the same name (case and spaces aside). */
+internal fun samePhoneName(a: String, b: String): Boolean =
+    a.isNotBlank() && a.trim().equals(b.trim(), ignoreCase = true)
+
+/** One pairing per phone name, the newest (earlier versions kept every re-pairing); unnamed ones stay. */
+internal fun newestPairingPerName(phones: List<PairedPhone>): List<PairedPhone> {
+    val newest = phones.filter { it.name.isNotBlank() }
+        .groupBy { it.name.trim().lowercase() }
+        .mapValues { (_, same) -> same.maxByOrNull { it.pairedAt }!!.id }
+    return phones.filter { it.name.isBlank() || newest[it.name.trim().lowercase()] == it.id }
 }

@@ -1071,11 +1071,12 @@ internal fun AppIcon(icon: Drawable, size: androidx.compose.ui.unit.Dp) {
 /**
  * Astra's own icon look: every app icon in the shades of Astra red (its light parts a warm
  * near-white red, its dark parts deep red), so the drawer, the bar and the shortcuts read as one
- * set on OLED black. On by default with the Astra look; Settings → Astra can turn it off.
+ * set on OLED black. Off by default: the apps show their own icons.
  */
 internal object AstraIcons {
     private val FILE = PrefFile("astra_icons")
-    private val ON = FILE.bool("themed", default = true)
+    // off: every app keeps its own icon (the red tint was the default before; a new key so it is off for all)
+    private val ON = FILE.bool("themed_v2", default = false)
     private var flow: kotlinx.coroutines.flow.MutableStateFlow<Boolean>? = null
 
     fun on(context: android.content.Context): kotlinx.coroutines.flow.StateFlow<Boolean> =

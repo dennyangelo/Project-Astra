@@ -1,36 +1,43 @@
-// The route's chevrons, as in the nav scene (astra-3d-nav headunitStage: "route chevrons"): a row
-// of glowing Astra-red arrows lying on the road ahead of the car, flowing forward with it and
-// lighting up with the music's bass. One instanced mesh, placed per frame in the car layer's
-// world frame (local metres around the car: x east, y up, z north), so they move as smoothly as
-// the car does and never wait for the map's worker.
+// The route's light: short soft pulses of light running along the white route line ahead of the
+// car, like light travelling down a strip, a little faster than the car so the line reads as "this
+// way" without a single arrow on it. They brighten with the music's bass. One instanced mesh,
+// placed per frame in the car layer's world frame (local metres around the car: x east, y up,
+// z north), so they move as smoothly as the car does and never wait for the map's worker.
 import * as THREE from 'three';
 import type { LngLat } from './geo';
 import { RouteLine, bearingDeg } from './geo';
 
-const MAX = 28;
-/** Metres between two chevrons, and how far ahead they reach. */
-const SPACING = 14;
+const MAX = 20;
+/** Metres between two pulses, and how far ahead they reach. */
+const SPACING = 22;
 const AHEAD = SPACING * MAX;
-/** First chevron this far in front of the car (the arrow under the car covers the first metres). */
-const START = 9;
+/** First pulse this far in front of the car (the car covers the first metres). */
+const START = 8;
+/** A pulse's size on the road: a little wider than the line, so its light spills over the edge. */
+const WIDTH = 3.2, LENGTH = 9;
 
-function chevronTexture(): THREE.Texture {
-  const s = 128;
+/** A soft streak: bright at its head, fading back along its tail, soft at the sides. */
+function pulseTexture(): THREE.Texture {
+  const w = 64, h = 256;
   const c = document.createElement('canvas');
-  c.width = c.height = s;
+  c.width = w; c.height = h;
   const g = c.getContext('2d')!;
-  const draw = (w: number, blur: number, alpha: number) => {
-    g.save();
-    g.globalAlpha = alpha;
-    g.shadowColor = '#fff'; g.shadowBlur = blur;
-    g.strokeStyle = '#fff'; g.lineWidth = w; g.lineCap = 'round'; g.lineJoin = 'round';
-    g.beginPath();
-    g.moveTo(s * 0.18, s * 0.72); g.lineTo(s * 0.5, s * 0.32); g.lineTo(s * 0.82, s * 0.72);
-    g.stroke();
-    g.restore();
-  };
-  draw(s * 0.2, s * 0.18, 0.35); // the soft glow
-  draw(s * 0.09, 0, 1); // the crisp core
+  const img = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    // v: 0 at the tail (bottom), 1 at the head (top)
+    const v = 1 - y / (h - 1);
+    const along = v < 0.82 ? Math.pow(v / 0.82, 2.2) : Math.pow(1 - (v - 0.82) / 0.18, 1.5);
+    for (let x = 0; x < w; x++) {
+      const u = (x / (w - 1)) * 2 - 1;
+      const core = Math.exp(-(u * u) / 0.05);
+      const halo = Math.exp(-(u * u) / 0.35) * 0.35;
+      const a = Math.min(1, (core + halo) * along);
+      const i = (y * w + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.NoColorSpace;
   t.generateMipmaps = true;
@@ -51,26 +58,30 @@ export class RouteArrows {
   private readonly sc = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly col = new THREE.Color();
-  private readonly red = new THREE.Color('#ff2b14');
-  private readonly white = new THREE.Color('#ffd9d4');
+  private readonly tint = new THREE.Color('#f4f4f5');
 
   constructor() {
-    const geo = new THREE.PlaneGeometry(5.2, 5.2);
-    geo.rotateX(Math.PI / 2); // flat on the road, the texture's top pointing along +z (ahead)
+    const geo = new THREE.PlaneGeometry(WIDTH, LENGTH);
+    geo.rotateX(Math.PI / 2); // flat on the road, the texture's top (the head) pointing along +z (ahead)
     const mat = new THREE.MeshBasicMaterial({
-      map: chevronTexture(), color: 0xffffff, transparent: true, depthWrite: false,
+      map: pulseTexture(), color: 0xffffff, transparent: true, depthWrite: false,
       blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     });
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
     this.mesh.count = 0;
-    for (let i = 0; i < MAX; i++) this.mesh.setColorAt(i, this.red);
+    for (let i = 0; i < MAX; i++) this.mesh.setColorAt(i, this.tint);
   }
 
   setRoute(pts: LngLat[] | null): void {
     this.route = pts && pts.length > 1 ? new RouteLine(pts) : null;
     this.along = 0;
+  }
+
+  /** The route's colour: the pulses are its light, a little whiter. */
+  setTint(hex: string): void {
+    try { this.tint.set(hex).lerp(new THREE.Color('#ffffff'), 0.4); } catch { /* not a colour */ }
   }
 
   /** Per frame, before the world is drawn: [pos] is the car as shown, [speed] m/s, [beat] 0..1. */
@@ -81,8 +92,8 @@ export class RouteArrows {
     this.vis += ((show && r ? 1 : 0) - this.vis) * (1 - Math.exp(-dt / 0.35));
     if (!r || this.vis < 0.01) { this.mesh.count = 0; return; }
     this.along = r.project(pos, Math.max(0, this.along - 25));
-    // the row drifts forward a little faster than the car, so it reads as "this way"
-    this.flow = (this.flow + dt * (2.2 + speed * 0.12)) % SPACING;
+    // the light runs forward along the line, a little faster than the car
+    this.flow = (this.flow + dt * (6 + speed * 0.25)) % SPACING;
     const cosLat = Math.cos((pos[1] * Math.PI) / 180);
     let n = 0;
     for (let i = 0; i < MAX; i++) {
@@ -92,22 +103,23 @@ export class RouteArrows {
       const at = r.at(m);
       const east = (at.p[0] - pos[0]) * 111320 * cosLat;
       const north = (at.p[1] - pos[1]) * 110540;
-      this.v.set(east, 0.05, north);
+      this.v.set(east, 0.06, north);
       // the road's direction over a few metres: no snap at the line's corners
-      const bearing = bearingDeg(r.at(m - 4).p, r.at(m + 4).p);
+      const bearing = bearingDeg(r.at(m - LENGTH / 2).p, r.at(m + 2).p);
       this.q.setFromAxisAngle(this.up, (bearing * Math.PI) / 180);
-      // fade in at the front, out at the far end; a little larger further off so they still read
-      const fadeIn = Math.min(1, (d - START) / 10);
-      const fadeOut = Math.min(1, (AHEAD - d) / (SPACING * 4));
+      // fade in near the car, out far ahead
+      const fadeIn = Math.min(1, (d - START) / 14);
+      const fadeOut = Math.min(1, (AHEAD - d) / (SPACING * 5));
       const k = Math.max(0, Math.min(fadeIn, fadeOut)) * this.vis;
-      const size = 1 + d / AHEAD * 0.8;
-      this.sc.set(-size, 1, size); // the world frame is mirrored: see carLayer.render
+      // further off a little longer, so they still read at a flat angle
+      const len = 1 + (d / AHEAD) * 0.6;
+      this.sc.set(-1, 1, len); // the world frame is mirrored: see carLayer.render
       this.m.compose(this.v, this.q, this.sc);
       this.mesh.setMatrixAt(n, this.m);
-      // a bass wave running up the row: brighter, a touch whiter
-      const wave = 0.5 + 0.5 * Math.sin(now / 1000 * 3.8 - d * 0.11);
-      const kick = beat * (0.45 + 0.55 * wave);
-      this.col.copy(this.white).lerp(this.red, 0.35 - kick * 0.3).multiplyScalar(k * (1.1 + kick * 0.7));
+      // the bass: a wave of brightness running up the line
+      const wave = 0.5 + 0.5 * Math.sin((now / 1000) * 3.8 - d * 0.08);
+      const kick = beat * (0.4 + 0.6 * wave);
+      this.col.copy(this.tint).multiplyScalar(k * (0.55 + kick * 0.6));
       this.mesh.setColorAt(n, this.col);
       n++;
     }

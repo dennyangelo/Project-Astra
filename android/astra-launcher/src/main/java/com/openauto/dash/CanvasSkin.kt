@@ -287,6 +287,7 @@ private fun RailConnectButton(m: TopBarModel, onPair: () -> Unit) {
     val link by PhoneLink.state.collectAsState()
     val paired by PhoneLink.phones.collectAsState()
     val up = link as? PhoneLinkState.Connected
+    var choosing by remember { mutableStateOf(false) }
     val label = when {
         up != null -> stringResource(R.string.phone_status_connected, up.phoneName)
         paired.isEmpty() -> stringResource(R.string.phone_pair)
@@ -307,16 +308,11 @@ private fun RailConnectButton(m: TopBarModel, onPair: () -> Unit) {
             else -> DashColors.Warning
         },
         onClick = {
-            when {
-                up != null -> m.onSettings()
-                paired.isEmpty() -> onPair()
-                else -> {
-                    PhoneLink.connectNow()
-                    android.widget.Toast.makeText(context, R.string.phone_status_searching, android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
+            // the phones to choose from (and a new one to pair); with none yet, pairing straight away
+            if (paired.isEmpty()) onPair() else choosing = true
         }
     )
+    if (choosing) ChooseProfileDialog(onDismiss = { choosing = false }, onPair = onPair)
 }
 
 @Composable

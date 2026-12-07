@@ -56,6 +56,16 @@
     <string name="phone_mark_read">Mark as read</string>
     <string name="phone_clear">Clear on phone</string>
     <string name="phone_pair_qr_download">Download the app</string>
+    <string name="phone_pair_ask_title">Do you already have Astra Link?</string>
+    <string name="phone_pair_ask_body">Astra Link on your phone brings its messages, calls and places to this car.</string>
+    <string name="phone_pair_choice_download">Download Astra Link</string>
+    <string name="phone_pair_choice_download_detail">Not on the phone yet: get the app first</string>
+    <string name="phone_pair_choice_connect">Connect a phone</string>
+    <string name="phone_pair_choice_connect_detail">The app is on the phone: show the pairing code</string>
+    <string name="phone_pair_download_title">Download Astra Link</string>
+    <string name="phone_pair_download_body">Scan this code with the phone\'s camera and install the app. Then pair it.</string>
+    <string name="phone_pair_your_phone">Pair your phone</string>
+    <string name="phone_pair_back">Back</string>
     <string name="phone_pair_qr_pair">Pairing code: scan it in the app</string>
     <string name="phone_call_incoming">Incoming call</string>
     <string name="phone_call_outgoing">Calling</string>

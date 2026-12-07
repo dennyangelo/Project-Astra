@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.Movie
@@ -71,7 +72,7 @@ private val PAINTS = listOf(
     "Astra Red" to "#ff1a12",
 )
 private val BUILDINGS = listOf("Astra red" to "astra", "Graphite" to "#17181d", "Slate" to "#25272d", "Night" to "#0c0d10", "Ash" to "#33353b")
-private val ROUTES = listOf("Astra red" to "#ff1a12", "Ember" to "#ff5a1f", "Ice" to "#3d9bff", "White" to "#f4f4f5")
+private val ROUTES = listOf("White" to "#f4f4f5", "Astra red" to "#ff1a12", "Ember" to "#ff5a1f", "Ice" to "#3d9bff")
 
 /** Every Astra Drive option: the 3D navigation in the map tile ([AstraDrive]). */
 @Composable
@@ -190,14 +191,28 @@ internal fun AstraDriveSettingsPane() {
     DSection("Map")
     DCard {
         DSwatches("Buildings", BUILDINGS, p[AstraDrive.BUILDING_COLOR] ?: "#17181d") { AstraDrive.set(context, AstraDrive.BUILDING_COLOR, it) }
-        DSwatches("Route", ROUTES, p[AstraDrive.ROUTE_COLOR] ?: "#ff1a12") { AstraDrive.set(context, AstraDrive.ROUTE_COLOR, it) }
+        DSwatches("Route", ROUTES, p[AstraDrive.ROUTE_COLOR] ?: "#f4f4f5") { AstraDrive.set(context, AstraDrive.ROUTE_COLOR, it) }
         SettingsToggle(
             Icons.Filled.Navigation, "Neon streets",
             "Every major road glows red in 3D, like in the original Astra 3D Nav.",
             (p[AstraDrive.MAP_THEME] ?: "astra") == "neon"
         ) { AstraDrive.set(context, AstraDrive.MAP_THEME, if (it) "neon" else "astra") }
-        DSlider("Music on the roads", "The neon road glow pulses on the bass of what is playing. 0 = off.",
-            p[AstraDrive.MAP_MUSIC], 0f..1f, { if (it < 0.01f) "Off" else "${(it * 100).roundToInt()}%" }) { AstraDrive.set(context, AstraDrive.MAP_MUSIC, it) }
+        SettingsToggle(
+            Icons.Filled.AutoAwesome, "Ad Astra",
+            "While music plays, the sky over the map opens into space: stars, the Milky Way, planets passing by " +
+                "and now and then a comet, moving a little with the bass. The streets and the route stay.",
+            p[AstraDrive.AD_ASTRA]
+        ) { AstraDrive.set(context, AstraDrive.AD_ASTRA, it) }
+        if (p[AstraDrive.AD_ASTRA]) {
+            DSlider("Music detection", "How loud the music has to play before space opens. Higher = soft music too.",
+                p[AstraDrive.AD_ASTRA_SENS], 0f..1f, {
+                    when {
+                        it < 0.25f -> "Loud only"
+                        it > 0.75f -> "Soft too"
+                        else -> "${(it * 100).roundToInt()}%"
+                    }
+                }) { AstraDrive.set(context, AstraDrive.AD_ASTRA_SENS, it) }
+        }
         DAmbientChips(p[AstraDrive.AMBIENT_MODE] ?: "auto") { AstraDrive.set(context, AstraDrive.AMBIENT_MODE, it) }
         SettingsToggle(
             Icons.Filled.Traffic, "Traffic lights on the route",

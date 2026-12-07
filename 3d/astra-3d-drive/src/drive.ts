@@ -11,6 +11,7 @@ import maplibregl, { Map as MlMap, GeoJSONSource, StyleSpecification } from 'map
 import * as THREE from 'three';
 import { AstraCarLayer } from './carLayer';
 import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset, roundCorners } from './geo';
+import { space, spaceLayer, stepSpace } from './space';
 import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
 // ---------------------------------------------------------------------------------------------
@@ -46,6 +47,10 @@ export interface DrivePrefs {
   mapTheme: string;
   /** 0..1: the roads' glow pulses on the bass of what is playing (also on the plain map); 0 = off. */
   mapMusic: number;
+  /** Ad Astra: while music plays loud enough, the sky over the map opens into space. */
+  adAstra: boolean;
+  /** 0..1: how readily music counts (1 = even soft music opens space, 0 = only loud music). */
+  adAstraSens: number;
   /** 'auto' = solar altitude + headlights; or fixed 'day' | 'dusk' | 'night'. */
   ambientMode: 'auto' | Ambient;
   language: string;
@@ -62,7 +67,7 @@ const prefs: DrivePrefs = {
   zoomSlow: 20.5,
   zoomFast: 19.5,
   buildingColor: 'astra',
-  routeColor: '#ff1a12',
+  routeColor: '#f4f4f5',
   showReports: true,
   trafficLights: true,
   emergencyGuide: true,
@@ -72,6 +77,8 @@ const prefs: DrivePrefs = {
   musicLights: 0.7,
   mapTheme: 'astra',
   mapMusic: 0,
+  adAstra: false,
+  adAstraSens: 0.5,
   ambientMode: 'auto',
   language: 'nl',
   valhallaUrl: 'https://valhalla1.openstreetmap.de/route',
@@ -294,21 +301,18 @@ function addOwnLayers(): void {
   const vector = Object.entries(map.getStyle().sources).find(([, s]) => (s as any).type === 'vector')?.[0] ?? 'openmaptiles';
   const beforeLabels = firstSymbolLayer();
 
-  // route: a soft wide glow under a crisp core
+  // route: one clean white line, lit like a light strip on the road: a soft glow of its own light on
+  // the asphalt, a thin dark edge so it reads on any street, and a solid core (with light pulses
+  // running along it, see routeArrows.ts). The turn arrow at the corners is drawn in the same white.
   // tolerance 0, cut up to zoom 20: the line keeps its exact shape at every zoom (simplified per
   // tile it changed shape under the car as the tiles changed)
   map.addSource('route', { type: 'geojson', data: emptyFc(), lineMetrics: true, tolerance: 0, maxzoom: 20 });
   map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': prefs.routeColor, 'line-width': metres(12, 8), 'line-opacity': 0.28, 'line-blur': metres(12, 8) } }, beforeLabels);
-  // a black edge between the glow and the core: on a map of red neon streets the route is the one
-  // line with a hard dark outline, so it reads first at a glance
+    paint: { 'line-color': prefs.routeColor, 'line-width': metres(9, 6), 'line-opacity': 0.14, 'line-blur': metres(9, 6) } }, beforeLabels);
   map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#000000', 'line-width': metres(4.6, 5), 'line-opacity': 0.7, 'line-blur': metres(0.8, 1) } }, beforeLabels);
+    paint: { 'line-color': '#000000', 'line-width': metres(3.6, 4), 'line-opacity': 0.55, 'line-blur': metres(0.6, 1) } }, beforeLabels);
   map.addLayer({ id: 'route-core', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': prefs.routeColor, 'line-width': metres(3.4, 2.5), 'line-opacity': 0.95 } }, beforeLabels);
-  // a white-hot centre: on a map of red roads the route still reads first
-  map.addLayer({ id: 'route-heart', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#ffe6e2', 'line-width': metres(0.7, 1), 'line-opacity': 0.95, 'line-blur': 0.5 } }, beforeLabels);
+    paint: { 'line-color': prefs.routeColor, 'line-width': metres(2.6, 2), 'line-opacity': 0.82 } }, beforeLabels);
   // the next turn, drawn on the road: a white arrow along the route through the corner, with a
   // black edge and an arrowhead where the turn ends (filled from updateGuidance, 400 m before it)
   map.addSource('route-turn', { type: 'geojson', data: emptyFc(), tolerance: 0, maxzoom: 20 });
@@ -322,13 +326,13 @@ function addOwnLayers(): void {
     paint: { 'fill-color': '#2e2e2e', 'fill-opacity': 0.9, 'fill-antialias': true } }, beforeLabels);
   map.addLayer({ id: 'route-turn-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
-    paint: { 'line-color': '#000000', 'line-width': metres(3.8, 5), 'line-opacity': 0.9 } }, beforeLabels);
+    paint: { 'line-color': '#000000', 'line-width': metres(3.7, 5), 'line-opacity': 0.75, 'line-blur': metres(0.3, 0.5) } }, beforeLabels);
   map.addLayer({ id: 'route-turn-head-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'Polygon'],
     layout: { 'line-join': 'round' },
-    paint: { 'line-color': '#000000', 'line-width': metres(0.8, 1), 'line-opacity': 0.9 } }, beforeLabels);
+    paint: { 'line-color': '#000000', 'line-width': metres(0.7, 1), 'line-opacity': 0.75 } }, beforeLabels);
   map.addLayer({ id: 'route-turn', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
-    paint: { 'line-color': '#ffffff', 'line-width': metres(2.4, 3) } }, beforeLabels);
+    paint: { 'line-color': '#ffffff', 'line-width': metres(2.9, 3) } }, beforeLabels);
   map.addLayer({ id: 'route-turn-head', type: 'fill', source: 'route-turn', filter: ['==', ['geometry-type'], 'Polygon'],
     paint: { 'fill-color': '#ffffff', 'fill-antialias': true } }, beforeLabels);
 
@@ -391,6 +395,7 @@ function addOwnLayers(): void {
   map.addLayer({ id: 'veil', type: 'background', paint: { 'background-color': '#000000', 'background-opacity': 0 } });
   // the distance fog in the map, under the car: it never covers the car or a scene
   map.addLayer(fogLayer);
+  map.addLayer(spaceLayer);
   map.addLayer(car);
 }
 
@@ -451,7 +456,7 @@ async function startMap(): Promise<void> {
     host.ready?.();
     log('map ready');
     if (params.get('sim') === '1') startSim();
-    if (params.get('mapmusic')) setInterval(() => { car.inputs.musicBeat = Math.random() < 0.3 ? 0.9 : 0.1; }, 230);
+    if (params.get('mapmusic') || forceSpace) setInterval(() => { car.inputs.musicBeat = Math.random() < 0.3 ? 0.9 : 0.1; }, 230);
   });
   // one finger on the map frees the camera (the "recentre" pill brings it back); two fingers
   // or the wheel zoom while the camera keeps following
@@ -598,6 +603,7 @@ function frame(now: number): void {
   checkRoadside(now);
   fadeTurnArrow(dt);
   stepGlance(now, dt);
+  updateSpace(now, dt);
   map.triggerRepaint();
   requestAnimationFrame(frame);
 }
@@ -740,6 +746,51 @@ function updateFog(): void {
   fog.rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   fog.ok = Number.isFinite(yNear) && Number.isFinite(yFar) && yFar < yNear && yNear > 0;
   fog.yFar = yFar; fog.yNear = yNear;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ad Astra: the sky over the map opens into space while music plays (see space.ts). It opens when
+// the music has been loud enough for a moment (the driver's "music detection" sets how loud) and
+// closes a few seconds after it went quiet, so a soft passage or a short pause does not flicker it.
+
+/** Overall loudness of what is playing, 0..1 (smoothed in Astra), and since when it is past or under the bar. */
+let musicLevel = 0;
+let loudSince = 0, quietSince = 0;
+let spaceOn = false;
+const forceSpace = params.get('adastra') === '1';
+
+function updateSpace(now: number, dt: number): void {
+  if (!map) return;
+  const bar = 0.6 - Math.max(0, Math.min(1, prefs.adAstraSens)) * 0.5;
+  if (!prefs.adAstra && !forceSpace) { spaceOn = false; loudSince = quietSince = 0; }
+  else if (forceSpace) spaceOn = true;
+  else if (!spaceOn) {
+    loudSince = musicLevel >= bar ? loudSince || now : 0;
+    if (loudSince && now - loudSince > 1200) { spaceOn = true; quietSince = 0; }
+  } else {
+    quietSince = musicLevel < bar * 0.7 ? quietSince || now : 0;
+    if (quietSince && now - quietSince > 5000) { spaceOn = false; loudSince = 0; }
+  }
+  // in a scene the scene's camera looks anywhere: space waits for the map
+  const want = spaceOn && !car.studioMode ? 1 : 0;
+  space.active += (want - space.active) * (1 - Math.exp(-dt / (want ? 1.2 : 1.6)));
+  if (space.active < 0.002 && !want) space.active = 0;
+  // where the horizon is on screen: the view's centre (pushed down by the top padding) and the pitch
+  const c = map.getContainer();
+  const W = c.clientWidth, H = c.clientHeight;
+  const tr = (map as any).transform;
+  const fov = (map as any).getVerticalFieldOfView?.() ?? (tr?.fov ?? 36.87);
+  const focal = H / 2 / Math.tan((fov * Math.PI) / 360);
+  const pad = map.getPadding();
+  const cy = (pad.top ?? 0) + (H - (pad.top ?? 0) - (pad.bottom ?? 0)) / 2;
+  const cx = (pad.left ?? 0) + (W - (pad.left ?? 0) - (pad.right ?? 0)) / 2;
+  space.focal = focal;
+  space.centerX = cx;
+  space.horizonY = cy - focal * Math.tan(((90 - map.getPitch()) * Math.PI) / 180);
+  space.bearing = map.getBearing();
+  space.speed = car.speed;
+  space.beat += ((car.inputs.musicBeat ?? 0) - space.beat) * (1 - Math.exp(-dt / 0.08));
+  stepSpace(now, car.speed * dt);
 }
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -1676,6 +1727,7 @@ const AstraDrive = {
   setPrefs(p: Partial<DrivePrefs>) {
     Object.assign(prefs, p);
     car.setPrefs({ plate: prefs.plate, paint: prefs.paint, scale: prefs.carScale, musicLights: prefs.musicLights });
+    car.arrows.setTint(prefs.routeColor);
     if (map?.isStyleLoaded()) {
       map.setPaintProperty('astra-buildings', 'fill-extrusion-color', buildingPaint());
       map.setPaintProperty('route-core', 'line-color', prefs.routeColor);
@@ -1746,7 +1798,11 @@ const AstraDrive = {
     document.body.dataset.frame = next;
     if (next === 'minimap') setView('follow');
   },
-  music(beat: number) { car.inputs.musicBeat = Math.max(0, Math.min(1, beat)); },
+  /** The bass (0..1, per beat) and, from newer Astra, the overall loudness (0..1, smoothed). */
+  music(beat: number, level?: number) {
+    car.inputs.musicBeat = Math.max(0, Math.min(1, beat));
+    if (level != null && Number.isFinite(level)) musicLevel = Math.max(0, Math.min(1, level));
+  },
   view(v: View) { setView(v); },
   searchResults(id: number, json: string) { showResults(id, json ? JSON.parse(json) : null); },
   /** A full-screen scene of the engine (deuren, gordels, shutdown, interieur, idle, stoplight, emergency, signaal) or 'nav_drive' for the map. */

@@ -55,6 +55,16 @@
     <string name="phone_mark_read">Markeren als gelezen</string>
     <string name="phone_clear">Wissen op telefoon</string>
     <string name="phone_pair_qr_download">App downloaden</string>
+    <string name="phone_pair_ask_title">Heb je Astra Link al?</string>
+    <string name="phone_pair_ask_body">Met Astra Link op je telefoon komen berichten, gesprekken en plekken naar deze auto.</string>
+    <string name="phone_pair_choice_download">Astra Link downloaden</string>
+    <string name="phone_pair_choice_download_detail">Nog niet op de telefoon: eerst de app</string>
+    <string name="phone_pair_choice_connect">Telefoon koppelen</string>
+    <string name="phone_pair_choice_connect_detail">De app staat erop: toon de koppelcode</string>
+    <string name="phone_pair_download_title">Astra Link downloaden</string>
+    <string name="phone_pair_download_body">Scan deze code met de camera van de telefoon en installeer de app. Koppel hem daarna.</string>
+    <string name="phone_pair_your_phone">Koppel je telefoon</string>
+    <string name="phone_pair_back">Terug</string>
     <string name="phone_pair_qr_pair">Koppelcode: scan hem in de app</string>
     <string name="phone_call_incoming">Inkomende oproep</string>
     <string name="phone_call_outgoing">Bellen</string>

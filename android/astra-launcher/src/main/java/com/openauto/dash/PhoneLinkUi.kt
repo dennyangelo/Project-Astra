@@ -28,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
@@ -333,55 +335,10 @@ internal fun PhonePane() {
         "Choose profile",
         "Active: ${remember(profileTick) { CarSyncConfig.activeProfileLabel(context) }}"
     ) { choosingProfile = true }
-    if (choosingProfile) {
-        val profiles = remember(profileTick, phones) { PhoneProfiles.profiles(context, phones) }
-        AlertDialog(
-            modifier = Modifier.astraDialogFrame(),
-            onDismissRequest = { choosingProfile = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Choose profile", color = MaterialTheme.colorScheme.onSurface) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (profiles.isEmpty()) {
-                        Text("No phones yet. Pair one with the code above.", color = DashColors.Muted)
-                    }
-                    profiles.forEach { p ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(DashShape.Medium)
-                                .background(if (p.active) DashColors.AccentInk.copy(alpha = 0.14f) else Color.Transparent)
-                                .clickable {
-                                    PhoneProfiles.choose(context, p.name, p.ip)
-                                    profileTick++
-                                    choosingProfile = false
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                if (p.active) Icons.Filled.CheckCircle else Icons.Filled.PhoneAndroid, contentDescription = null,
-                                tint = if (p.active) DashColors.AccentInk else DashColors.TextSecondary, modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(p.name, color = DashColors.TextPrimary, style = MaterialTheme.typography.bodyLarge)
-                                val sub = listOfNotNull(
-                                    if (p.linked) "Astra Link" else null,
-                                    p.google.takeIf { it.isNotBlank() },
-                                    if (p.forgotten) "pair again" else null
-                                ).joinToString(" · ")
-                                if (sub.isNotEmpty()) Text(sub, color = DashColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { choosingProfile = false }) { Text("Close", color = DashColors.Muted) }
-            }
-        )
-    }
+    if (choosingProfile) ChooseProfileDialog(
+        onDismiss = { choosingProfile = false },
+        onChosen = { profileTick++ },
+    )
 
     val activeProfile = remember(profileTick) { CarSyncConfig.activeProfileLabel(context) }
     var linkedGoogle by remember(activeProfile) { mutableStateOf(CarSyncConfig.googleAccountForProfile(context, activeProfile)) }
@@ -567,12 +524,119 @@ private fun carrierDetail(carrier: LinkCarrier) = when (carrier) {
 /** The companion's Play edition package (companion/build.gradle.kts): its Google Play listing. */
 private const val COMPANION_PACKAGE = "com.dashwheel.companion"
 
+/** The pairing dialog's steps: the question first, then the app's download or the pairing code. */
+private enum class PairStep { ASK, DOWNLOAD, PAIR }
+
 /**
- * The pairing code, with the companion app's download next to it. Closes on
- * its own once the phone has used the code.
+ * Pairing a phone, in steps: "Do you already have Astra Link?" with two choices. Download
+ * shows the app's code to scan with the phone's camera, with "Pair your phone" under it; Connect
+ * goes straight to the pairing code. Closes on its own once the phone has used the code.
  */
 @Composable
 internal fun PhonePairingDialog(onDismiss: () -> Unit) {
+    var step by remember { mutableStateOf(PairStep.ASK) }
+    when (step) {
+        PairStep.ASK -> PairAskDialog(onDownload = { step = PairStep.DOWNLOAD }, onConnect = { step = PairStep.PAIR }, onDismiss = onDismiss)
+        PairStep.DOWNLOAD -> PairDownloadDialog(onPair = { step = PairStep.PAIR }, onBack = { step = PairStep.ASK }, onDismiss = onDismiss)
+        PairStep.PAIR -> PairCodeDialog(onDismiss = onDismiss)
+    }
+}
+
+/** Where the phone gets Astra Link: the GitHub release's APK, or the Play edition on Google Play. */
+@Composable
+private fun companionDownload(): String = remember {
+    if (Edition.play) PLAY_LISTING + COMPANION_PACKAGE
+    else "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest/download/${UpdateManager.COMPANION_APK_NAME}"
+}
+
+@Composable
+private fun PairAskDialog(onDownload: () -> Unit, onConnect: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
+        onDismissRequest = onDismiss,
+        containerColor = DashColors.Card,
+        title = { TitleWithHelp(stringResource(R.string.phone_pair_ask_title), WikiPage.PHONE_COMPANION) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.phone_pair_ask_body), color = DashColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PairChoice(
+                        Icons.Filled.Download, stringResource(R.string.phone_pair_choice_download),
+                        stringResource(R.string.phone_pair_choice_download_detail), Modifier.weight(1f), onDownload
+                    )
+                    PairChoice(
+                        Icons.Filled.QrCodeScanner, stringResource(R.string.phone_pair_choice_connect),
+                        stringResource(R.string.phone_pair_choice_connect_detail), Modifier.weight(1f), onConnect, primary = true
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.dash_cancel), color = DashColors.AccentInk) }
+        }
+    )
+}
+
+/** One of the two answers: a tall card with an icon, a title and a line under it. */
+@Composable
+private fun PairChoice(
+    icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String,
+    modifier: Modifier, onClick: () -> Unit, primary: Boolean = false
+) {
+    val accent = DashColors.Accent
+    Column(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (primary) accent.copy(alpha = 0.16f) else DashColors.CardHi)
+            .drawBehind {
+                drawRoundRect(
+                    accent.copy(alpha = if (primary) 0.85f else 0.35f), cornerRadius = CornerRadius(18.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+                )
+            }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = if (primary) accent else DashColors.TextPrimary, modifier = Modifier.size(40.dp))
+        Text(title, color = DashColors.TextPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(detail, color = DashColors.Muted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun PairDownloadDialog(onPair: () -> Unit, onBack: () -> Unit, onDismiss: () -> Unit) {
+    val download = companionDownload()
+    AlertDialog(
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
+        onDismissRequest = onDismiss,
+        containerColor = DashColors.Card,
+        title = { Text(stringResource(R.string.phone_pair_download_title), color = DashColors.TextPrimary) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(stringResource(R.string.phone_pair_download_body), color = DashColors.TextSecondary, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                QrCode(download, Modifier.width(240.dp))
+                QrCaption(stringResource(R.string.phone_pair_qr_download), primary = false)
+                Button(onClick = onPair, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = DashColors.Accent)) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.phone_pair_your_phone))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dash_cancel), color = DashColors.AccentInk) } },
+        dismissButton = { TextButton(onClick = onBack) { Text(stringResource(R.string.phone_pair_back), color = DashColors.Muted) } }
+    )
+}
+
+/** The pairing code (the app is on the phone). */
+@Composable
+private fun PairCodeDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     // Begun once the dialog is on screen, not while it is composed: a composition thrown away
     // before it applied would leave a code pending that nothing cancels.
@@ -586,13 +650,6 @@ internal fun PhonePairingDialog(onDismiss: () -> Unit) {
     val carrier by PhoneLink.carrier.collectAsState()
     val current = offer ?: return
     val paired = phones.firstOrNull { it.id == current.id }
-    // Where the phone gets the companion app: the GitHub release's APK, or
-    // the Play edition's companion on Google Play (same package name, see
-    // companion/build.gradle.kts).
-    val download = remember {
-        if (Edition.play) PLAY_LISTING + COMPANION_PACKAGE
-        else "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest/download/${UpdateManager.COMPANION_APK_NAME}"
-    }
 
     AlertDialog(
         modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
@@ -610,14 +667,7 @@ internal fun PhonePairingDialog(onDismiss: () -> Unit) {
             } else {
                 // Scrolls: on a short or upright screen the code and the waiting line fell off the bottom.
                 Row(Modifier.verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    // The download code is only for a first install: smaller, and labelled so it
-                    // isn't taken for the pairing code (the companion app says so if it is).
-                    Column(Modifier.weight(0.8f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.phone_pair_step1), color = DashColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
-                        QrCode(download, Modifier.fillMaxWidth())
-                        QrCaption(stringResource(R.string.phone_pair_qr_download), primary = false)
-                    }
-                    Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(stringResource(pairStep2(carrier)), color = DashColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.phone_pair_step3), color = DashColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
                         // For a phone whose camera can't read the QR (issue: water-damaged camera).
@@ -630,7 +680,7 @@ internal fun PhonePairingDialog(onDismiss: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        QrCode(current.toUri(), Modifier.fillMaxWidth())
+                        QrCode(current.toUri(), Modifier.width(280.dp).align(Alignment.CenterHorizontally))
                         QrCaption(stringResource(R.string.phone_pair_qr_pair), primary = true)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(color = DashColors.Accent, modifier = Modifier.size(18.dp))
@@ -733,5 +783,79 @@ private fun LinkAttemptLine() {
         color = DashColors.Muted,
         style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
         maxLines = 2
+    )
+}
+
+/**
+ * Which phone is the profile in use: every phone this unit knows, one row each, the active one
+ * marked. Tapping one makes it the profile and looks for that phone now. [onPair] adds a
+ * "Pair a phone" button (from the side bar, where there is no settings row for it).
+ */
+@Composable
+internal fun ChooseProfileDialog(onDismiss: () -> Unit, onChosen: () -> Unit = {}, onPair: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    val phones by PhoneLink.phones.collectAsState()
+    val link by PhoneLink.state.collectAsState()
+    var tick by remember { mutableStateOf(0) }
+    val profiles = remember(tick, phones) { PhoneProfiles.profiles(context, phones) }
+    val up = link as? PhoneLinkState.Connected
+    AlertDialog(
+        modifier = Modifier.keepClearOfWindows().astraDialogFrame(),
+        onDismissRequest = onDismiss,
+        containerColor = DashColors.Card,
+        title = { Text("Choose profile", color = DashColors.TextPrimary) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (profiles.isEmpty()) {
+                    Text("No phones yet. Pair one first.", color = DashColors.Muted)
+                }
+                profiles.forEach { p ->
+                    val connected = up != null && up.phoneName.trim().equals(p.name.trim(), ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(DashShape.Medium)
+                            .background(if (p.active) DashColors.AccentInk.copy(alpha = 0.14f) else Color.Transparent)
+                            .clickable {
+                                PhoneProfiles.choose(context, p.name, p.ip)
+                                PhoneLink.connectNow()
+                                tick++
+                                onChosen()
+                                onDismiss()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (p.active) Icons.Filled.CheckCircle else Icons.Filled.PhoneAndroid, contentDescription = null,
+                            tint = if (p.active) DashColors.AccentInk else DashColors.TextSecondary, modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, color = DashColors.TextPrimary, style = MaterialTheme.typography.bodyLarge)
+                            val sub = listOfNotNull(
+                                if (connected) "connected" else null,
+                                if (p.linked) "Astra Link" else null,
+                                p.google.takeIf { it.isNotBlank() },
+                                if (p.forgotten) "pair again" else null
+                            ).joinToString(" · ")
+                            if (sub.isNotEmpty()) Text(sub, color = if (connected) DashColors.Good else DashColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = DashColors.Muted) }
+        },
+        dismissButton = onPair?.let { pair ->
+            {
+                TextButton(onClick = { onDismiss(); pair() }) {
+                    Icon(Icons.Filled.AddLink, contentDescription = null, tint = DashColors.AccentInk, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.phone_pair), color = DashColors.AccentInk)
+                }
+            }
+        }
     )
 }

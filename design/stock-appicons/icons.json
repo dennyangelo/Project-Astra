@@ -1,0 +1,117 @@
+{
+  "com.android.chrome": {
+    "label": "Chrome",
+    "file": "com.android.chrome.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.android.contacts": {
+    "label": "Contacts",
+    "file": "com.android.contacts.png",
+    "note": "bitmap as shipped"
+  },
+  "com.android.dialer": {
+    "label": "Phone",
+    "file": "com.android.dialer.png",
+    "note": "bitmap as shipped"
+  },
+  "com.android.documentsui": {
+    "label": "Files",
+    "file": "com.android.documentsui.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.android.settings": {
+    "label": "Settings",
+    "file": "com.android.settings.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.astra.dash": {
+    "label": "Astra",
+    "file": "com.astra.dash.svg",
+    "note": "vector"
+  },
+  "com.astra.dash.companion": {
+    "label": "Astra Link",
+    "file": "com.astra.dash.companion.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.aurora.store": {
+    "label": "Aurora Store",
+    "file": "com.aurora.store.svg",
+    "note": "vector"
+  },
+  "com.google.android.apps.docs": {
+    "label": "Drive",
+    "file": "com.google.android.apps.docs.png",
+    "note": "bitmap as shipped"
+  },
+  "com.google.android.apps.maps": {
+    "label": "Maps",
+    "file": "com.google.android.apps.maps.png",
+    "note": "bitmap as shipped"
+  },
+  "com.google.android.apps.messaging": {
+    "label": "Messages",
+    "file": "com.google.android.apps.messaging.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.apps.photos": {
+    "label": "Photos",
+    "file": "com.google.android.apps.photos.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.apps.wallpaper": {
+    "label": "Wallpapers",
+    "file": "com.google.android.apps.wallpaper.png",
+    "note": "bitmap as shipped"
+  },
+  "com.google.android.apps.youtube.music": {
+    "label": "YouTube Music",
+    "file": "com.google.android.apps.youtube.music.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.calendar": {
+    "label": "Calendar",
+    "file": "com.google.android.calendar.png",
+    "note": "bitmap as shipped"
+  },
+  "com.google.android.deskclock": {
+    "label": "Clock",
+    "file": "com.google.android.deskclock.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.gm": {
+    "label": "Gmail",
+    "file": "com.google.android.gm.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.googlequicksearchbox": {
+    "label": "Google",
+    "file": "com.google.android.googlequicksearchbox.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.music": {
+    "label": "Google Play Music",
+    "file": "com.google.android.music.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.videos": {
+    "label": "Google Play Movies",
+    "file": "com.google.android.videos.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.google.android.youtube": {
+    "label": "YouTube",
+    "file": "com.google.android.youtube.png",
+    "note": "bitmap layers (adaptive icon), rendered with the round mask"
+  },
+  "com.qf.barlabels": {
+    "label": "Bar Labels",
+    "file": null,
+    "note": "no icon in the app (shows the system default)"
+  },
+  "com.topjohnwu.magisk": {
+    "label": "Magisk",
+    "file": "com.topjohnwu.magisk.svg",
+    "note": "vector"
+  }
+}
