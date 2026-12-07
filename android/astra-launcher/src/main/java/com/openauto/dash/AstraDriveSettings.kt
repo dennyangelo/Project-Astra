@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -200,6 +201,12 @@ internal fun AstraDriveSettingsPane() {
             "Every major road glows red in 3D, like in the original Astra 3D Nav.",
             (p[AstraDrive.MAP_THEME] ?: "astra") == "neon"
         ) { AstraDrive.set(context, AstraDrive.MAP_THEME, if (it) "neon" else "astra") }
+        SettingsToggle(
+            Icons.Filled.Place, "Plaatsen op gebouwen",
+            "Supermarkten, tankstations, eten en meer als icoontjes op de kant van hun gebouw die de auto ziet. " +
+                "Uit: alleen als je rondkijkt (dubbel tikken op de kaart).",
+            p[AstraDrive.POI_ON_BUILDINGS]
+        ) { AstraDrive.set(context, AstraDrive.POI_ON_BUILDINGS, it) }
         SettingsToggle(
             Icons.Filled.AutoAwesome, "Ad Astra",
             "While music plays, the sky over the map opens into space: stars, the Milky Way, planets passing by " +

@@ -43,7 +43,36 @@
     padding: 4px 14px; border-radius: 999px; background: #ff1a12; color: #fff; font: 700 13px/1.4 system-ui, sans-serif; letter-spacing: 2px;
     box-shadow: 0 0 18px rgba(255, 26, 18, 0.6); }
   body[data-sim="1"] #sim { display: block; }
-  body[data-view="free"] #recenter { display: flex; } /* in the overview its own button goes back */
+  body[data-view="free"] #recenter, body[data-view="explore"] #recenter { display: flex; } /* in the overview its own button goes back */
+  /* home and work: two quick buttons under the search field (hold to forget one) */
+  #quick { display: flex; gap: 8px; padding: 2px 6px 8px; }
+  #quick .qp { flex: 1; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; background: #0d0e11; border: 1px solid #23242a; min-width: 0; }
+  #quick .qp:active { background: rgba(255,26,18,.18); }
+  #quick .qp i { font-style: normal; font-size: 22px; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(255,26,18,.16); color: #fff; flex: none; }
+  #quick .qp b { display: block; font-size: 16px; }
+  #quick .qp small { display: block; color: #8d8f96; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #quick .qp.unset small { color: #5b5d64; }
+  #results li { flex-direction: row !important; align-items: center; gap: 8px; }
+  #results li .r { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #results li .save { display: flex; gap: 6px; flex: none; }
+  #results li .save button { width: 38px; height: 38px; border-radius: 50%; border: 1px solid #2a2b31; background: #0d0e11; color: #fff; font-size: 17px; }
+  #results li .save button:active { background: rgba(255,26,18,.3); }
+  /* a place's card: the icon opens into its name, what it is and whether it is open */
+  .poi-card { background: rgba(6,6,8,.94); border: 1px solid rgba(255,26,18,.55); box-shadow: 0 0 18px rgba(255,26,18,.35); border-radius: 20px; padding: 10px 12px;
+    color: #fff; min-width: 210px; max-width: 290px; transform-origin: 50% 100%; transform: scale(.4); opacity: 0;
+    transition: transform .26s cubic-bezier(.2,.9,.25,1.15), opacity .2s ease; }
+  .poi-card.open { transform: scale(1); opacity: 1; }
+  .poi-head { display: flex; align-items: center; gap: 10px; }
+  .poi-head canvas { width: 40px; height: 40px; flex: none; }
+  .poi-txt { min-width: 0; }
+  .poi-txt b { display: block; font-size: 17px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .poi-kind { color: #9a9ca3; font-size: 13px; }
+  .poi-hours { margin-top: 8px; font-size: 14px; }
+  .poi-now.is-open { color: #3ddc84; }
+  .poi-now.is-closed { color: #ff6a5f; }
+  .poi-week { display: none; margin-top: 6px; color: #c9cbd1; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+  .poi-card.week .poi-week { display: block; }
+  .poi-go { margin-top: 10px; text-align: center; padding: 9px; border-radius: 14px; background: #ff1a12; font-weight: 700; }
   #overview, #stop { display: none; }
   body[data-routing="1"] #overview, body[data-routing="1"] #stop { display: flex; }
   #stop { color: var(--red); }
@@ -83,7 +112,9 @@
   <div id="blur"></div>
   <div id="maneuver" class="card"><svg viewBox="0 0 24 24"><path d=""/></svg><div><div class="dist"></div><div class="street"></div></div></div>
   <div id="lanes" class="card"></div>
-  <div id="search" class="card"><input id="q" placeholder="Waar wil je heen?" autocomplete="off" spellcheck="false"><ul id="results"></ul></div>
+  <div id="search" class="card"><input id="q" placeholder="Waar wil je heen?" autocomplete="off" spellcheck="false">
+    <div id="quick"><div class="qp" data-slot="home"><i>⌂</i><div><b>Thuis</b><small></small></div></div><div class="qp" data-slot="work"><i>💼</i><div><b>Werk</b><small></small></div></div></div>
+    <ul id="results"></ul></div>
   <div id="searchBtn" class="card"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 015.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1110 3zm0 2a5 5 0 100 10 5 5 0 000-10z"/></svg></div>
   <div id="fade"></div>
   <div id="emergency" class="card">🚨 <span></span></div>

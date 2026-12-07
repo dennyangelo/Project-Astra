@@ -14,6 +14,7 @@ import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, dis
 import { space, spaceLayer, stepSpace } from './space';
 import { particleLayer, ringLayer, scene, stepParticles } from './sceneLayers';
 import { smoothLine, smoothTile, tileOfUrl, XY } from './smooth';
+import { initPlaces, refreshQuickPlaces, saveButtons, setExplore, setupQuickPlaces, stepBuildingIcons } from './places';
 import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
 // ---------------------------------------------------------------------------------------------
@@ -55,6 +56,8 @@ export interface DrivePrefs {
   adAstraSens: number;
   /** 'auto' = solar altitude + headlights; or fixed 'day' | 'dusk' | 'night'. */
   ambientMode: 'auto' | Ambient;
+  /** The places (supermarket, fuel, food...) as icons on their buildings while driving; off = only when looking around. */
+  poiOnBuildings: boolean;
   language: string;
   valhallaUrl: string;
   photonUrl: string;
@@ -82,6 +85,7 @@ const prefs: DrivePrefs = {
   adAstra: false,
   adAstraSens: 0.5,
   ambientMode: 'auto',
+  poiOnBuildings: false,
   language: 'nl',
   valhallaUrl: 'https://valhalla1.openstreetmap.de/route',
   photonUrl: 'https://photon.komoot.io/api/',
@@ -109,7 +113,7 @@ const params = new URLSearchParams(location.search);
 const car = new AstraCarLayer();
 let map: MlMap;
 
-type View = 'follow' | 'overview' | 'destination' | 'free';
+type View = 'follow' | 'overview' | 'destination' | 'free' | 'explore';
 let view: View = 'follow';
 let camBearing = 0;
 let camZoom = prefs.zoomSlow;
@@ -272,14 +276,17 @@ const LIGHT_BASE = { anchor: 'viewport' as const, position: [1.4, 210, 55] as [n
  * stand on the ground between the camera and the car?
  */
 let xrayK = 0, xrayWant = 0, xrayAt = 0, xrayShown = 1;
+/** The buildings faded out for a flight high over the map (a fade, never on/off: no pop, no reload). */
+let buildingsWant = 1, buildingsK = 1;
 function updateXray(now: number, dt: number): void {
   if (!car.pos || !map.getLayer('astra-buildings')) return;
   if (now - xrayAt > 200) {
     xrayAt = now;
-    try { xrayWant = view !== 'destination' && !car.studioMode && buildingBeforeCar() ? 1 : 0; } catch { xrayWant = 0; }
+    try { xrayWant = view === 'follow' && !car.studioMode && buildingBeforeCar() ? 1 : 0; } catch { xrayWant = 0; }
   }
   xrayK += (xrayWant - xrayK) * (1 - Math.exp(-dt / 0.18));
-  const op = Math.round((1 - 0.65 * xrayK) * 20) / 20;
+  buildingsK += (buildingsWant - buildingsK) * (1 - Math.exp(-dt / 0.22));
+  const op = Math.round((1 - 0.65 * xrayK) * buildingsK * 20) / 20;
   if (op === xrayShown) return;
   xrayShown = op;
   map.setPaintProperty('astra-buildings', 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 14.8, 0, 15.8, op]);
@@ -454,6 +461,8 @@ function addOwnLayers(): void {
     layout: { 'text-field': ['get', 'label'], 'text-size': 13, 'text-offset': [0, 0.6], 'text-anchor': 'top', 'text-font': ['Noto Sans Bold'] },
     paint: { 'text-color': '#ffffff', 'text-halo-color': '#000', 'text-halo-width': 1.6 } });
 
+  // the places (icons and their cards): shown while looking around, see places.ts
+  initPlaces({ map, car, log, goTo: (p, label) => { void pick(p, label); } });
   // the veil: fades the map to black around the car (the car layer draws over it) for a scene
   map.addLayer({ id: 'veil', type: 'background', paint: { 'background-color': '#000000', 'background-opacity': 0 } });
   // the distance fog, by real distance (rings around the camera against the buildings' depth);
@@ -572,17 +581,17 @@ async function startMap(): Promise<void> {
   map.on('dragstart', (e: any) => {
     const t = e.originalEvent?.touches;
     if (view === 'follow' && t && t.length >= 2) return;
+    // looking around: swiping moves over the map, it stays a look around
+    if (view === 'explore') return;
     setView('free');
   });
   // a double tap while following: far out, and the next one back to the normal distance (also
   // what a mouse can do on the emulator); elsewhere the map's own double tap zooms in
   map.doubleClickZoom.disable();
   map.on('dblclick', (e: any) => {
-    if (view === 'follow') {
-      setZoomBias(zoomBias > -1 ? -3 : 0);
-    } else {
-      void easeCam({ zoom: map.getZoom() + 1, around: e.lngLat, duration: 300 } as any);
-    }
+    if (view === 'follow' && !flying) void explore();
+    else if (view === 'explore' || view === 'free') setView('follow');
+    else void easeCam({ zoom: map.getZoom() + 1, around: e.lngLat, duration: 300 } as any);
   });
   map.on('zoomstart', (e: any) => { if (e.originalEvent && view === 'follow') pinching = true; });
   map.on('zoomend', () => {
@@ -717,6 +726,7 @@ function frame(now: number): void {
   stepParticles(now);
   stepDrop(now, dt);
   updateXray(now, dt);
+  stepBuildingIcons(now, dt, prefs.poiOnBuildings && view === 'follow' && !car.studioMode && frameKind === 'full', car.pos);
   map.triggerRepaint();
   requestAnimationFrame(frame);
 }
@@ -750,6 +760,8 @@ function baseZoomTarget(): number {
  * speed comes in steps, its rate jumps): never a jolt, never a bounce.
  */
 let accelZoom = 0, accelZoomV = 0, accelSeen = 0;
+/** The camera's lag behind the car when it pulls away (m): the car moves up the screen, away from it. */
+let lagM = 0, lagV = 0;
 /** Ad Astra: on a drop in the music a small zoom in, let go very slowly; now and then on a kick. */
 let dropZoom = 0, dropEnv = 0, dropAt = 0, levelSlow = 0, lastKick = 0;
 
@@ -789,6 +801,12 @@ function followCamera(dt: number): void {
   const w = 2.6;
   accelZoomV += (w * w * (lurch - accelZoom) - 2 * w * accelZoomV) * dt;
   accelZoom += accelZoomV * dt;
+  // pulling away, the camera follows a few metres late (a soft spring): the car gets away from it,
+  // never closer; braking it catches up again
+  const lagTarget = mini ? 0 : Math.max(0, Math.min(7, acc * 2.4));
+  const wl = 1.7;
+  lagV += (wl * wl * (lagTarget - lagM) - 2 * wl * lagV) * dt;
+  lagM = Math.max(0, lagM + lagV * dt);
   // the circle looks down from higher up, like a game's minimap: the car in the middle, the
   // streets around it; same smoothing, so going from one to the other is a camera move
   const zoomTarget = mini ? 18.3 - Math.min(1, v / 30) * 0.6 : baseZoomTarget() + zoomBias;
@@ -810,7 +828,7 @@ function followCamera(dt: number): void {
   // camera looks a little further ahead the faster it goes
   const ahead = mini ? 0 : Math.min(1, v / 30) * 18;
   camOffsetM += (ahead - camOffsetM) * (1 - Math.exp(-dt / 0.8));
-  const center = offset(car.pos, camBearing, camOffsetM);
+  const center = offset(car.pos, camBearing, camOffsetM - lagM);
   const h = map.getContainer().clientHeight;
   // the car in the lower third, the road ahead filling the screen
   // the closest the camera comes is where it stands with the car at rest (and the driver's own zoom)
@@ -823,11 +841,47 @@ function setView(next: View): void {
   view = next;
   document.body.dataset.view = next;
   document.getElementById('overview')!.textContent = next === 'overview' ? 'Focus' : 'Overzicht';
+  setExplore(next === 'explore');
   if (next === 'follow' && car.pos) {
-    // glide back behind the car, then the follow loop takes over
+    // glide back behind the car, then the follow loop takes over from exactly where it ends
     flying = true;
-    void backToCar().then(() => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
+    void backToCar().then(() => { flying = false; });
   }
+}
+
+/**
+ * Double tap: up and out over the neighbourhood, slowly (an eased move of 1.6 s, never a cut), the
+ * places' icons fading in. Swiping then moves over the map; a double tap or "Volg auto" glides
+ * back behind the car. The tiles for the wider view are asked for before the camera gets there.
+ */
+async function explore(): Promise<void> {
+  if (!car.pos) return;
+  prefetchAround(car.pos, 2);
+  setView('explore');
+  flying = true;
+  try {
+    await easeCam({
+      center: offset(car.pos, camBearing, 70), zoom: 16.6, pitch: 55, bearing: camBearing,
+      padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 1600,
+    } as any);
+  } finally {
+    flying = false;
+  }
+}
+
+/** Where the follow camera stands now: the pose a move back to the car ends in, so it never jumps after. */
+function chasePose(): { center: LngLat; zoom: number; pitch: number; bearing: number; padding: { top: number; bottom: number; left: number; right: number } } | null {
+  if (!car.pos) return null;
+  const mini = frameKind === 'minimap';
+  const outK = mini ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
+  camZoom = mini ? 18.3 - Math.min(1, car.speed / 30) * 0.6 : baseZoomTarget() + zoomBias;
+  camPitch = mini ? prefs.pitch - 4 : tiltFor(camZoom - zoomBias) * (1 - outK) + 30 * outK;
+  camBearing = car.heading;
+  accelZoom = accelZoomV = 0; lagM = lagV = 0;
+  padFrac = mini ? 0.34 : 0.5;
+  const h = map.getContainer().clientHeight;
+  const zoom = mini ? camZoom : Math.min(prefs.zoomSlow + 0.3 + zoomBias, camZoom);
+  return { center: offset(car.pos, camBearing, camOffsetM), zoom, pitch: camPitch, bearing: camBearing, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } };
 }
 
 /**
@@ -844,7 +898,7 @@ async function backToCar(): Promise<void> {
   if (d > 350) {
     const fit = map.cameraForBounds([from, car.pos] as any, { padding: 90 })?.zoom ?? 13;
     const high = Math.max(9, Math.min(14.5, fit - 0.2));
-    map.setLayoutProperty('astra-buildings', 'visibility', 'none');
+    buildingsWant = 0;
     try {
       await flyTo({ center: from, zoom: high, pitch: 0, bearing: map.getBearing(), duration: 520 + Math.min(400, d / 60) });
       await easeCam({ center: car.pos, zoom: high, pitch: 0, bearing: 0, duration: Math.min(1300, 600 + d / 40) });
@@ -852,14 +906,13 @@ async function backToCar(): Promise<void> {
       await flyTo({ center: car.pos, zoom: Math.max(high, 15.2), pitch: 20, bearing: car.heading, duration: 600 });
       await tilesReady(1500);
     } finally {
-      map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
+      buildingsWant = 1;
     }
   }
-  if (!car.pos) return;
-  await easeCam({
-    center: offset(car.pos, car.heading, 6), zoom: prefs.zoomSlow + 0.3 + zoomBias, bearing: car.heading, pitch: prefs.pitch - 4,
-    duration: d > 350 ? 1100 : prefs.transitionMs,
-  });
+  const pose = chasePose();
+  if (!pose) return;
+  // ends exactly where the follow camera takes over: same centre, zoom, tilt and car height on screen
+  await easeCam({ ...pose, duration: d > 350 ? 1200 : Math.max(1300, prefs.transitionMs) } as any);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -882,7 +935,7 @@ function updateFog(): void {
   fogLast = now;
   // in a scene it goes (the scene's camera looks anywhere); zoomed far out too (a view from above
   // has no distance to fade)
-  const want = car.studioMode || map.getZoom() < 16 ? 0 : 1;
+  const want = car.studioMode || view === 'explore' || map.getZoom() < 16 ? 0 : 1;
   fog.k += (want - fog.k) * (1 - Math.exp(-dt / 0.25));
   const hex = AMBIENT_LOOK[ambient ?? 'night'].bg;
   scene.fogRgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -1370,21 +1423,23 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
   try {
   const startPos = car.pos ?? ([map.getCenter().lng, map.getCenter().lat] as LngLat);
   const hopDistM = distanceM(startPos, p);
+  // the preview looks at the place itself: no top padding (the follow view keeps the car low)
+  const noPad = { top: 0, bottom: 0, left: 0, right: 0 };
   if (hopDistM > 350) {
-    map.setLayoutProperty('astra-buildings', 'visibility', 'none');
+    buildingsWant = 0;
     // the height that has both ends on screen, never closer than 14.5 (a short hop) nor
     // further out than 9 (across the country)
     const fit = map.cameraForBounds([startPos, p] as any, { padding: 90 })?.zoom ?? 13;
     const high = Math.max(9, Math.min(14.5, fit - 0.2));
     const up = 520 + Math.min(500, hopDistM / 60);
-    await flyTo({ center: startPos, zoom: high, pitch: 0, bearing: 0, duration: up });
+    await flyTo({ center: startPos, zoom: high, pitch: 0, bearing: 0, padding: noPad, duration: up } as any);
     // across: a straight glide (flyTo would zoom out again mid-way and ask for more tiles)
     await easeCam({ center: p, zoom: high, pitch: 0, bearing: 0, duration: Math.min(1300, 600 + hopDistM / 40) });
     await flyTo({ center: p, zoom: Math.max(high, 15.2), pitch: 20, bearing: bearingDeg(startPos, p), duration: 700 });
     await tilesReady(1200);
-    map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
+    buildingsWant = 1;
   }
-  await flyTo({ center: p, zoom: 17.6, pitch: 55, bearing: (map.getBearing() + 20) % 360, duration: 1000 });
+  await flyTo({ center: p, zoom: 17.6, pitch: 55, bearing: (map.getBearing() + 20) % 360, padding: noPad, duration: 1000 } as any);
   // the page repaints every frame, so 'idle' can be a long wait: at most a second for the building
   await tilesReady(1000);
   highlightBuilding(p, housenumber);
@@ -1392,14 +1447,18 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
   await easeCam({ center: p, zoom: 17.8, pitch: 58, bearing: (map.getBearing() + 28) % 360, duration: 1900 });
   } finally {
     setRoadNames(true);
+    buildingsWant = 1;
   }
   flying = false;
   setView('follow');
 }
 
 function setRoadNames(on: boolean): void {
+  // a fade (their placement stays): switched off and on they were placed afresh and popped in
   for (const l of map.getStyle().layers) {
-    if ((l as any)['source-layer'] === 'transportation_name') map.setLayoutProperty(l.id, 'visibility', on ? 'visible' : 'none');
+    if ((l as any)['source-layer'] !== 'transportation_name') continue;
+    map.setPaintProperty(l.id, 'text-opacity-transition' as any, { duration: 300, delay: 0 });
+    map.setPaintProperty(l.id, 'text-opacity', on ? 1 : 0);
   }
 }
 
@@ -1496,6 +1555,7 @@ function setupSearch(): void {
   document.getElementById('searchBtn')!.addEventListener('click', () => {
     if (document.body.classList.toggle('searching')) {
       log('search opened');
+      refreshQuickPlaces();
       input.value = '';
       list.innerHTML = '';
       input.focus();
@@ -1550,7 +1610,8 @@ function showResults(id: number, res: any): void {
     const line1 = [pr.street || pr.name, pr.housenumber].filter(Boolean).join(' ');
     const line2 = [pr.postcode, pr.city || pr.town || pr.village].filter(Boolean).join(' ');
     const li = document.createElement('li');
-    li.innerHTML = `<b>${esc(line1 || pr.name || '')}</b><span>${esc(line2)}</span>`;
+    li.innerHTML = `<div class="r"><b>${esc(line1 || pr.name || '')}</b><span>${esc(line2)}</span></div>`;
+    li.appendChild(saveButtons(f.geometry.coordinates as LngLat, line1 || pr.name || ''));
     const go = () => { log(`search pick ${line1}`); host.keyboard?.(false); pick(f.geometry.coordinates as LngLat, line1 || pr.name, pr.housenumber || undefined); };
     firstResult ??= go;
     li.addEventListener('click', go);
@@ -1733,20 +1794,13 @@ function tilesReady(maxMs: number): Promise<void> {
 
 /** The map's camera back behind the car, where followCamera takes it on from. */
 async function flyToChase(ms: number): Promise<void> {
-  if (!car.pos) return;
   // where followCamera would be now (not where it was before the scene): the follow loop takes
   // over from exactly the pose the flight ends in, so there is no second move after it
-  const outK = frameKind === 'minimap' ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
-  camZoom = frameKind === 'minimap' ? 18.3 - Math.min(1, car.speed / 30) * 0.6 : baseZoomTarget() + zoomBias;
-  camPitch = frameKind === 'minimap' ? prefs.pitch - 4 : tiltFor(camZoom - zoomBias) * (1 - outK) + 30 * outK;
-  camBearing = car.heading;
-  const h = map.getContainer().clientHeight;
+  const pose = chasePose();
+  if (!pose) return;
   flying = true;
   try {
-    await easeCam({
-      center: offset(car.pos, camBearing, camOffsetM) as any, zoom: camZoom, bearing: camBearing, pitch: camPitch,
-      padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 }, duration: ms,
-    } as any);
+    await easeCam({ ...pose, duration: ms } as any);
   } finally {
     flying = false;
   }
@@ -1986,4 +2040,5 @@ function showClimate(c: { left: string; right: string | null; fan: number; ac: b
 
 setupSearch();
 setupButtons();
+setupQuickPlaces((p, label) => { host.keyboard?.(false); void pick(p, label); }, toast);
 startMap();

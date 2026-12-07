@@ -104,6 +104,8 @@ internal object AstraDrive {
     val MAP_MUSIC = PrefKey.FloatKey("map_music", 0f)
     /** Ad Astra: while music plays loud enough, the sky over the map opens into space. */
     val AD_ASTRA = PrefKey.Bool("ad_astra", false)
+    /** Places (supermarket, fuel, food...) as icons on their buildings while driving; off = only when looking around. */
+    val POI_ON_BUILDINGS = PrefKey.Bool("poi_on_buildings", false)
     /** 0..1: how readily music counts for Ad Astra (1 = soft music too, 0 = loud music only). */
     val AD_ASTRA_SENS = PrefKey.FloatKey("ad_astra_sens", 0.5f)
     val AMBIENT_MODE = PrefKey.Text("ambient_mode", "auto")
@@ -236,6 +238,7 @@ internal object AstraDrive {
             .put("mapTheme", p[MAP_THEME] ?: "astra")
             .put("mapMusic", p[MAP_MUSIC].toDouble())
             .put("adAstra", p[AD_ASTRA])
+            .put("poiOnBuildings", p[POI_ON_BUILDINGS])
             .put("adAstraSens", p[AD_ASTRA_SENS].toDouble())
             .put("ambientMode", p[AMBIENT_MODE] ?: "auto")
             .put("trafficLights", p[TRAFFIC_LIGHTS])

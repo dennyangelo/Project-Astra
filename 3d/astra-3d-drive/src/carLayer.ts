@@ -512,7 +512,8 @@ export class AstraCarLayer implements CustomLayerInterface {
     // the lead arrow: further out and longer the flatter the camera looks, so it clears the roof
     const t = Math.max(0, Math.min(1, (this.map.getPitch() - 50) / 28));
     const leadZ = 3.5 + t * 4.4;
-    this.leadFade += (1 - this.leadFade) * (1 - Math.exp(-dt / 0.35));
+    // only with a route: without one there is no way to point
+    this.leadFade += ((this.arrows.active ? 1 : 0) - this.leadFade) * (1 - Math.exp(-dt / 0.35));
     // on a route it lies along the road: where the route is that far ahead, turned with it, so in a
     // bend it curves away with the street instead of pointing straight off the road
     let lx = 0, lz = leadZ, yaw = 0;
@@ -786,7 +787,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     car.rotation.set(0, (this.heading * Math.PI) / 180, 0);
     // zoomed out the car keeps a size you can see (a marker), close in it is the car to scale
     // to scale with the streets down to zoom 16.5; further out it stops shrinking (at most 6x)
-    const zk = this.studioMode ? 1 : Math.min(6, Math.max(1, Math.pow(2, 16.5 - this.map.getZoom())));
+    const zk = this.studioMode ? 1 : Math.min(6, Math.max(1, Math.pow(2, 17.8 - this.map.getZoom())));
     const sc = this.prefs.scale * zk;
     car.scale.set(-sc, sc, sc);
     this.carScaleNow = sc;

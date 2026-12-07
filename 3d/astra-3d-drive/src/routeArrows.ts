@@ -74,6 +74,9 @@ export class RouteArrows {
     for (let i = 0; i < MAX; i++) this.mesh.setColorAt(i, this.tint);
   }
 
+  /** A route is set: the arrows (and the lead chevron) have a way to point. */
+  get active(): boolean { return this.route !== null; }
+
   setRoute(pts: LngLat[] | null): void {
     this.route = pts && pts.length > 1 ? new RouteLine(pts) : null;
     this.along = 0;
