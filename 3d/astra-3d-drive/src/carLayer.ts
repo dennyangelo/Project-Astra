@@ -7,7 +7,6 @@ import maplibregl, { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap
 import type { AstraStationRig } from '../../astra-3d-stage/src/three/buildAstraStation';
 import { createAstraStageEngine, addStudioLights, buildAstraEnvironment, AMBIENT_LOOK, AstraStageEngine, CameraPose } from '../../astra-3d-stage/src/stageCore';
 import { LngLat, RouteLine, angleDiff, bearingDeg, distanceM, offset } from './geo';
-import { buildNavBatch, NavBatch } from './navBatch';
 import { ARROW_VERTEX_SHADER, ARROW_FRAGMENT_SHADER } from '../../astra-3d-stage/src/three/headunitStage';
 import { RouteArrows } from './routeArrows';
 
@@ -45,6 +44,14 @@ export interface CarInputs {
 
 /** Local metres (y up, +z north, +x east) to mercator's axes (x east, y south, z up). */
 const LOCAL_TO_MERCATOR = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+/**
+ * Mercator's y points south, so the local frame is a mirror image of the world. That mirror is
+ * carried by the camera (and undone by a mirrored parent group in each scene), never by the
+ * objects as Three.js sees them: Three.js turns the face winding round for a mirrored object but
+ * not for a mirrored camera, which culled the outer faces (the tail light lenses, the body seen
+ * through) and turned the lighting of two-sided parts inside out.
+ */
+const MIRROR_X = new THREE.Matrix4().makeScale(-1, 1, 1);
 
 interface Fix { p: LngLat; heading: number; speed: number; t: number }
 
@@ -125,9 +132,6 @@ export class AstraCarLayer implements CustomLayerInterface {
   private onTrack = false;
   /** How fast the GPS heading turns (degrees/s), from the last two fixes: carried on between fixes. */
   private fixYawRate = 0;
-  /** Draw the car with its own depth range (sharp, no flicker of its panels); off while far-reaching effects ride along. */
-  tightDepth = true;
-  private readonly mCar = new THREE.Matrix4();
   /** The route's flowing chevrons (routeArrows.ts). */
   readonly arrows = new RouteArrows();
   private pulseAt = -1e9;
@@ -135,10 +139,14 @@ export class AstraCarLayer implements CustomLayerInterface {
   pulse(): void { this.pulseAt = performance.now(); }
   /** The engine's scene being shown full screen instead of the map (deuren, gordels, shutdown, ...), or null. */
   studioMode: string | null = null;
-  /** The rig merged per material for driving (see navBatch.ts). */
-  batch: NavBatch | null = null;
   private glows: { mesh: THREE.Mesh; u: { value: number } }[] = [];
   private readonly carGroup = new THREE.Group();
+  /** The scenes' roots, mirrored once (see MIRROR_X); everything below is placed as before. */
+  private readonly carMirror = new THREE.Group();
+  private readonly worldMirror = new THREE.Group();
+  private readonly mCam = new THREE.Matrix4();
+  private readonly m3 = new THREE.Matrix3();
+  private readonly vEyeCam = new THREE.Vector3();
   private studioLast = 0;
   // reused every frame: no garbage while driving
   private readonly mMain = new THREE.Matrix4();
@@ -165,9 +173,9 @@ export class AstraCarLayer implements CustomLayerInterface {
       // 'balanced' on the map (no clearcoat: a second specular lobe per pixel); 'high' in the scenes
       mobileOptimized: true,
       envMap: this.scene.environment, // one PMREM for both
-      // the map's car: no cabin, no door glows, Standard instead of Physical. Must be set before
-      // buildNavBatch, so the batches merge with the light materials; the scenes switch to 'studio'.
-      lod: 'map',
+      // the same car as in every scene and on the home tile: the full model and materials, its
+      // lights live (no merged copy, which did not follow the lights)
+      lod: 'mapScene',
     });
     this.rig = this.engine.station;
     this.rig.contactShadow.visible = true;
@@ -180,15 +188,12 @@ export class AstraCarLayer implements CustomLayerInterface {
     const car = this.carGroup;
     car.add(this.rig.root);
     car.updateMatrixWorld(true);
-    // the plates stay their own meshes, drawn after the body: see the plate face below
-    this.batch = buildNavBatch(this.rig, new Set([this.rig.materials.plateFace]));
     // the light glows (head, tail, indicators, brake): transparent shader meshes that are drawn
     // even at intensity 0. On the map an unlit one is skipped: up to 18 draw calls less.
     this.rig.root.traverse((o) => {
       const u = ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms?.uIntensity;
       if ((o as THREE.Mesh).isMesh && u && typeof u.value === 'number') this.glows.push({ mesh: o as THREE.Mesh, u });
     });
-    console.log(`[drive] car batched: ${this.batch.merged} meshes into ${this.batch.batches} draw calls`);
     car.name = 'car';
     // the studio's own light rig (stageCore.addStudioLights), riding with the car so the paint
     // reads the same at every heading and the same as in the scenes. The directional lights aim
@@ -200,10 +205,14 @@ export class AstraCarLayer implements CustomLayerInterface {
     plate.polygonOffset = true; plate.polygonOffsetFactor = -4; plate.polygonOffsetUnits = -8;
     this.rig.root.traverse((o) => { if ((o as THREE.Mesh).material === plate) o.renderOrder = 2; });
     car.add(this.extras);
-    this.scene.add(car);
+    this.carMirror.scale.x = -1;
+    this.carMirror.add(car);
+    this.scene.add(this.carMirror);
     this.worldScene.environment = this.scene.environment;
     this.worldScene.add(new THREE.HemisphereLight(0xdbe4f0, 0x120808, 1.2));
-    this.worldScene.add(this.world);
+    this.worldMirror.scale.x = -1;
+    this.worldMirror.add(this.world);
+    this.worldScene.add(this.worldMirror);
 
     // the nav scene's marker (astra-3d-nav headunitStage): a warm ember halo under the car and a
     // crisp forward chevron ahead of the bumper, breathing with the music, a pulse when a route starts
@@ -235,7 +244,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.lead.position.set(0, 0.02, 3.6);
     this.lead.renderOrder = 2;
     this.extras.add(this.lead);
-    this.worldScene.add(this.arrows.mesh);
+    this.worldMirror.add(this.arrows.mesh);
   }
 
   /** A new GPS fix (or a simulated one). Heading in degrees clockwise from north, speed m/s. */
@@ -286,7 +295,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     if (p.paint && p.paint !== before.paint) {
       this.rig.updateCarColor(p.paint);
       // the map LOD's Standard copies take the paint over when the LOD is applied again
-      if (!this.studioMode) { this.engine?.setLod('map'); this.rig.contactShadow.visible = true; }
+      if (!this.studioMode) { this.engine?.setLod('mapScene'); this.rig.contactShadow.visible = true; }
     }
   }
 
@@ -382,18 +391,18 @@ export class AstraCarLayer implements CustomLayerInterface {
     const hl = ignitionOn ? Math.max(this.inputs.headlights, this.inputs.fogFront ? 0.88 : 0) : 0;
     const tl = !ignitionOn || hl <= 0.01
       ? 0
-      : this.inputs.fogRear ? 1 : Math.min(1, (hl > 0.35 ? 0.82 : 0.45) + beat * 0.35);
+      : this.inputs.fogRear ? 1 : (hl > 0.35 ? 0.82 : 0.45);
     this.rig.setVehicleLights({
       headlights: hl,
       taillights: tl,
-      brakeLights: ignitionOn ? Math.min(1, braking + beat * 0.35) : 0,
+      brakeLights: ignitionOn ? Math.min(1, braking) : 0,
       turnLeft: (this.inputs.turnLeft || this.inputs.hazard) ? blink : 0,
       turnRight: (this.inputs.turnRight || this.inputs.hazard) ? blink : 0,
-      interiorLeds: ignitionOn ? Math.min(1, (hl > 0.35 ? 0.65 : 0.35) + beat * 0.25) : 0,
+      interiorLeds: ignitionOn ? (hl > 0.35 ? 0.65 : 0.35) : 0,
     });
     const au = (this.ember.material as THREE.ShaderMaterial).uniforms;
     au.uEnergy.value = (ignitionOn ? 1 : 0.08) * this.markerBoost;
-    au.uMusicBeat.value = beat;
+    au.uMusicBeat.value = 0; // the music is on the road, not under the car
     au.uTime.value = now / 1000;
     const pr = (now - this.pulseAt) / 1400;
     au.uPulseRing.value = pr > 0 && pr < 1 ? pr : 0;
@@ -403,7 +412,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.lead.scale.set(1 + t * 0.35, 1 + t * 1.5, 1);
     const lu = (this.lead.material as THREE.ShaderMaterial).uniforms;
     lu.uEnergy.value = (ignitionOn ? 1 : 0.1) * Math.min(1.8, this.markerBoost);
-    lu.uBeat.value = beat;
+    lu.uBeat.value = 0;
     lu.uTime.value = now / 1000;
   }
 
@@ -460,8 +469,8 @@ export class AstraCarLayer implements CustomLayerInterface {
     const ground = map.unproject([c.clientWidth / 2, c.clientHeight / 2]);
     const look = local(ground.lng, ground.lat);
     // into the car group's own frame (undoes heading, size and the mirror)
-    this.carGroup.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(this.carGroup.matrixWorld).invert();
+    this.carGroup.updateMatrix();
+    const inv = new THREE.Matrix4().copy(this.carGroup.matrix).invert();
     eye.applyMatrix4(inv);
     look.applyMatrix4(inv);
     const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(eye, look, new THREE.Vector3(0, 1, 0)));
@@ -513,8 +522,6 @@ export class AstraCarLayer implements CustomLayerInterface {
     if (!e) return;
     const first = !this.studioMode;
     if (first) {
-      // the batched copies cannot open a door: the original meshes, in the driving look
-      this.batch?.setActive(false);
       e.setLod('mapScene');
       this.rig.contactShadow.visible = true;
       this.rig.seatbelts.group.visible = true;
@@ -555,9 +562,9 @@ export class AstraCarLayer implements CustomLayerInterface {
     const car = this.carGroup;
     car.rotation.set(0, (this.heading * Math.PI) / 180, 0);
     car.scale.set(-this.prefs.scale, this.prefs.scale, this.prefs.scale);
-    car.updateMatrixWorld(true);
-    eye.applyMatrix4(car.matrixWorld);
-    look.applyMatrix4(car.matrixWorld);
+    car.updateMatrix();
+    eye.applyMatrix4(car.matrix);
+    look.applyMatrix4(car.matrix);
     // never under the street: the map cannot look up from below the ground
     eye.y = Math.max(0.6, eye.y);
     const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);
@@ -583,7 +590,7 @@ export class AstraCarLayer implements CustomLayerInterface {
 
   /**
    * Back to driving: the car's scene winds down (doors close, the roof turns solid again) while
-   * [flyBack] moves the map's camera back behind the car; then the car is its batched driving self.
+   * [flyBack] moves the map's camera back behind the car; then the car drives on.
    */
   async leaveStudio(durationMs = 0, flyBack?: () => Promise<void>): Promise<void> {
     const e = this.engine;
@@ -607,10 +614,9 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.rig.seatbelts.group.visible = false;
     e.headunitStage.group.visible = false;
     e.rearCam.setVisible(false);
-    e.setLod('map');
-    this.rig.contactShadow.visible = true; // the map LOD hides it; on the map it grounds the car
+    e.setLod('mapScene');
+    this.rig.contactShadow.visible = true;
     e.setMapMarkerVisible(false); // the map has its own arrow under the car (this.ember)
-    this.batch?.setActive(true);
     if (this.savedCam) {
       this.map.setMaxPitch(this.savedCam.maxPitch);
       this.map.setMaxZoom(this.savedCam.maxZoom);
@@ -640,7 +646,8 @@ export class AstraCarLayer implements CustomLayerInterface {
     car.position.set(0, 0, 0);
     car.rotation.set(0, (this.heading * Math.PI) / 180, 0);
     // zoomed out the car keeps a size you can see (a marker), close in it is the car to scale
-    const zk = this.studioMode ? 1 : Math.min(40, Math.max(1, Math.pow(2, 18.4 - this.map.getZoom())));
+    // to scale with the streets down to zoom 16.5; further out it stops shrinking (at most 6x)
+    const zk = this.studioMode ? 1 : Math.min(6, Math.max(1, Math.pow(2, 16.5 - this.map.getZoom())));
     const sc = this.prefs.scale * zk;
     car.scale.set(-sc, sc, sc);
     // far out the red glow under it is what you find the car by: brighter with distance
@@ -661,19 +668,27 @@ export class AstraCarLayer implements CustomLayerInterface {
     if (!this.studioMode) for (const g of this.glows) g.mesh.visible = g.u.value > 0.003;
     this.lead.visible = !this.studioMode;
 
-    const proj = main.multiply(frame);
-    this.camera.projectionMatrix.copy(proj);
-    this.camera.projectionMatrixInverse.copy(proj).invert();
+    const proj = main.multiply(frame).multiply(MIRROR_X);
+    // a real camera: where the eye is (the point the projection sends to w = 0 with x = y = 0),
+    // so view directions, specular light and reflections are right; the projection from there
+    const e = proj.elements;
+    const eye = this.vEyeCam;
+    this.m3.set(e[0], e[4], e[8], e[1], e[5], e[9], e[3], e[7], e[11]);
+    if (Math.abs(this.m3.determinant()) > 1e-30) {
+      eye.set(-e[12], -e[13], -e[15]).applyMatrix3(this.m3.invert());
+    } else eye.set(0, 0, 0);
+    this.camera.position.copy(eye);
+    this.camera.quaternion.identity();
+    this.camera.updateMatrixWorld(true);
+    const camProj = this.mCam.copy(proj).multiply(this.mTmp.makeTranslation(eye.x, eye.y, eye.z));
+    this.camera.projectionMatrix.copy(camProj);
+    this.camera.projectionMatrixInverse.copy(camProj).invert();
     this.renderer.info.reset();
     this.renderer.resetState();
     // the world (house number, markers, traffic lights) against the buildings' depth, then the car
     // over everything: the camera is behind it, so only a building between the two could hide it
     this.renderer.render(this.worldScene, this.camera);
     this.renderer.clearDepth();
-    if (this.tightDepth && !this.studioMode && this.carDepth(proj, sc)) {
-      this.camera.projectionMatrix.copy(this.mCar);
-      this.camera.projectionMatrixInverse.copy(this.mCar).invert();
-    }
     this.renderer.render(this.scene, this.camera);
     this.stats.calls = this.renderer.info.render.calls;
     if (!this.warmed) {
@@ -681,26 +696,6 @@ export class AstraCarLayer implements CustomLayerInterface {
       else if (performance.now() - this.firstDrawAt > 5000) this.warmScenes();
     }
     this.stats.triangles = this.renderer.info.render.triangles;
-  }
-
-  /**
-   * The car's own depth range. The map's projection spans from a few metres in front of the
-   * camera to the horizon; at a high tilt that leaves the car's panels, glass and trim too few
-   * depth steps apart, and they flicker through each other. The car is drawn alone (the depth
-   * was cleared), so its range can be just the car: near and far around it, in [mCar].
-   */
-  private carDepth(proj: THREE.Matrix4, scale: number): boolean {
-    const e = proj.elements;
-    const w0 = e[15];
-    const perM = Math.hypot(e[3], e[7], e[11]);
-    if (!(w0 > 0) || !(perM > 0)) return false;
-    const reach = 13 * Math.abs(scale) * perM;
-    const n = Math.max(w0 * 0.02, w0 - reach), f = w0 + reach;
-    if (!(f > n)) return false;
-    const A = (f + n) / (f - n), B = (-2 * f * n) / (f - n);
-    const m = this.mCar.copy(proj).elements;
-    m[2] = A * e[3]; m[6] = A * e[7]; m[10] = A * e[11]; m[14] = A * e[15] + B;
-    return true;
   }
 
   private warmed = false;
@@ -715,7 +710,6 @@ export class AstraCarLayer implements CustomLayerInterface {
     const e = this.engine;
     if (!e || this.studioMode) return;
     try {
-      this.batch?.setActive(false);
       e.setLod('mapScene');
       this.rig.seatbelts.group.visible = true;
       this.rig.signals.setVisible(true);
@@ -731,10 +725,9 @@ export class AstraCarLayer implements CustomLayerInterface {
       e.rearCam.setVisible(false);
       this.rig.signals.setVisible(false);
       this.rig.seatbelts.group.visible = false;
-      e.setLod('map');
+      e.setLod('mapScene');
       this.rig.contactShadow.visible = true;
       e.setMapMarkerVisible(false);
-      this.batch?.setActive(true);
       this.renderer.resetState();
     }
   }

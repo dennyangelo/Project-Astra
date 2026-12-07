@@ -786,11 +786,15 @@ export function createAstraStageEngine(
   });
 
   let activeLod: StageLod = options.lod ?? 'studio';
+  /** The level a scene hands the car back at: the engine's own when it is a map level. */
+  const handbackLod: StageLod = options.lod === 'mapScene' ? 'mapScene' : 'map';
 
   function applyLod(lod: StageLod) {
     activeLod = lod;
     const isMap = lod === 'map';
-    const standard = lod !== 'studio';
+    // the cheap Standard copies only for the old 'map' level; the map's car, its scenes and the
+    // home tile all use the full materials ('mapScene'): one car, one shading everywhere
+    const standard = lod === 'map';
     if (cabinInteriorObj) {
       cabinInteriorObj.visible = !isMap;
     }
@@ -1814,14 +1818,14 @@ export function createAstraStageEngine(
         station.turntable.position.set(0, 0, 0);
         station.turntable.rotation.set(0, 0, 0);
         headunitStage.group.visible = false;
-        applyLod('map');
+        applyLod(handbackLod);
         return Promise.resolve();
       }
       cameraHandedOver = false;
       poseToPositionAndTarget(toPose, _tmpVecA, _tmpVecB);
       return new Promise<void>((resolve) => {
         pendingHandoverResolve = () => {
-          applyLod('map');
+          applyLod(handbackLod);
           resolve();
         };
         startHermiteTransition(

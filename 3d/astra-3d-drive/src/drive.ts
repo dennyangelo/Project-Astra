@@ -11,7 +11,7 @@ import maplibregl, { Map as MlMap, GeoJSONSource, StyleSpecification } from 'map
 import * as THREE from 'three';
 import { AstraCarLayer } from './carLayer';
 import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset } from './geo';
-import { cornerBoard, emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, streetLamp, trafficLight, updateEmergencyGuide } from './scenery';
+import { cornerBoard, emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
 // ---------------------------------------------------------------------------------------------
 // Settings (all adjustable from Astra's settings through AstraDrive.setPrefs)
@@ -114,51 +114,50 @@ let flying = false;
  * The style's own buildings go: Astra Drive draws its own extrusions ([addOwnLayers]).
  */
 function restyle(style: StyleSpecification): StyleSpecification {
-  const asphalt: any = ['match', ['get', 'class'], ['motorway', 'trunk'], '#1c0807', 'primary', '#190706', 'secondary', '#170706', '#140605'];
-  const roadColor: any = ['match', ['get', 'class'],
-    'motorway', '#ff1a12', 'trunk', '#e5170f', 'primary', '#d0160e', 'secondary', '#a8140d', 'tertiary', '#8a120c',
-    'rail', '#3b2524', 'transit', '#3b2524', 'path', '#4a0e0a', '#6a120c'];
+  // every street one dark red band of one width; the ground black; no outlines
+  const roadColor: any = ['match', ['get', 'class'], ['motorway', 'trunk'], '#3a0d0a', ['primary', 'secondary'], '#330b09', '#2b0a08'];
   for (const layer of style.layers) {
     const id = layer.id;
     const src = (layer as any)['source-layer'] as string | undefined;
     const p = ((layer as any).paint ??= {});
-    if (layer.type === 'background') p['background-color'] = '#070404';
+    const hide = () => { (layer as any).layout = { ...(layer as any).layout, visibility: 'none' }; };
+    if (layer.type === 'background') p['background-color'] = '#020101';
     else if (layer.type === 'fill') {
-      if (src === 'building') (layer as any).layout = { ...(layer as any).layout, visibility: 'none' };
-      else p['fill-color'] = src === 'water' ? '#0a2747' : src === 'park' ? '#120707' : src === 'landcover' ? '#0f0606'
-        : src === 'landuse' ? '#100606' : src === 'aeroway' ? '#1a0a09' : '#0b0505';
+      if (src === 'building') hide();
+      else p['fill-color'] = src === 'water' ? '#04101f' : src === 'park' ? '#040202' : src === 'landcover' ? '#030202'
+        : src === 'landuse' ? '#030101' : src === 'aeroway' ? '#0a0303' : '#020101';
       if (src === 'water') p['fill-opacity'] = 1;
       delete p['fill-pattern'];
       delete p['fill-outline-color'];
     } else if (layer.type === 'line') {
-      if (src === 'waterway') p['line-color'] = '#0e3360';
+      if (src === 'waterway') p['line-color'] = '#061a33';
       else if (src === 'transportation') {
-        const casing = /casing|outline/.test(id);
-        // dark asphalt with a red edge (the casing), like the road in the 3D scenes; far out, where
-        // a road is a thread, the thread itself is red
-        const wide = /path|rail|transit/.test(id);
-        p['line-color'] = wide ? roadColor : casing ? roadColor
-          : ['interpolate', ['linear'], ['zoom'], 14, roadColor, 16.5, asphalt];
-        if (casing) p['line-opacity'] = ['interpolate', ['linear'], ['zoom'], 12, 0.5, 17, 0.9];
-        // close in the roads are as wide as the 3D scenes' road: broad bands the car drives on
-        if (!/rail|transit|path|ferry|aerialway/.test(id)) p['line-width'] = roadWidth(casing ? 1.18 : 1);
-        if (/tunnel/.test(id)) p['line-opacity'] = 0.45;
+        const minorKind = /path|rail|transit|ferry|aerialway/.test(id);
+        if (/casing|outline/.test(id)) { hide(); continue; } // the red edges that are not there
+        if (minorKind) { p['line-color'] = '#1a0605'; delete p['line-pattern']; continue; }
+        p['line-color'] = roadColor;
+        p['line-opacity'] = /tunnel/.test(id) ? 0.4 : 1;
+        // one width for every street, in metres on the ground: zooming or driving never makes it
+        // grow, shrink or jump (a width per class was worked out per tile and jumped at tile edges)
+        p['line-width'] = metres(ROAD_W, 1);
+        (layer as any).layout = { ...(layer as any).layout, 'line-cap': 'round', 'line-join': 'round' };
+        delete p['line-gap-width'];
         delete p['line-pattern'];
-      } else if (src === 'boundary') p['line-color'] = '#5c1915';
-      else if (src === 'aeroway' || src === 'building') p['line-color'] = '#2a0e0c';
+      } else if (src === 'boundary') p['line-color'] = '#2a0c0a';
+      else if (src === 'aeroway' || src === 'building') p['line-color'] = '#1a0806';
     } else if (layer.type === 'symbol') {
       const water = src === 'water_name' || src === 'waterway';
       const road = src === 'transportation_name';
-      p['text-color'] = water ? '#6fa3e0' : road ? '#e2b8b4' : '#f3e9e8';
+      p['text-color'] = water ? '#5d8fcc' : road ? '#d9a8a3' : '#eadfde';
       p['text-halo-color'] = '#000000';
       p['text-halo-width'] = 1.4;
       if (src === 'poi') p['icon-opacity'] = 0.55;
       // close in, a street name every few metres is noise, and on the unit every label along a
       // pitched road is re-placed each frame (measured: the one-way arrows alone cost ~10 fps)
       if ((layer as any).layout?.['symbol-placement'] === 'line') (layer as any).layout = { ...(layer as any).layout, 'symbol-placement': 'line-center' };
-      if (/oneway/.test(id)) (layer as any).layout = { ...(layer as any).layout, visibility: 'none' };
+      if (/oneway/.test(id)) hide();
     } else if (layer.type === 'fill-extrusion') {
-      (layer as any).layout = { ...(layer as any).layout, visibility: 'none' };
+      hide();
     }
   }
   // a low warm light from the side: walls and roofs part in shade, the city stands up in 3D
@@ -183,31 +182,10 @@ importScripts(${JSON.stringify(url)});`], { type: 'text/javascript' });
 /** The neon glow layer is drawn when the theme is neon or the map moves on the music. */
 function neonVisible(): boolean { return prefs.mapTheme === 'neon' || prefs.mapMusic > 0.01; }
 /** The glow's resting strength: on in the neon theme, nothing on the plain map (it only pulses there). */
-function neonBase(): number { return prefs.mapTheme === 'neon' ? 0.5 : 0; }
+function neonBase(): number { return prefs.mapTheme === 'neon' ? 0.35 : 0; }
 
 let neonShown = -1;
 let neonAt = 0;
-let lamps: { m: number; obj: THREE.Group; setBeat: (level: number) => void }[] = [];
-
-function rebuildRouteLamps(): void {
-  for (const l of lamps) removeRoadside(l.obj);
-  lamps = [];
-  if (!route || !neonVisible()) return;
-  const stepM = Math.max(48, route.length / 12);
-  let idx = 0;
-  for (let m = 24; m < route.length - 20 && lamps.length < 12; m += stepM) {
-    // never in a junction: a lamp there stands on the crossing street
-    if (steps.some((st) => Math.abs(st.at - m) < 30)) continue;
-    const a = route.at(m);
-    const side = idx % 2 === 0 ? 1 : -1;
-    const lamp = streetLamp();
-    lamp.group.rotation.y = ((a.bearing + (side > 0 ? 90 : -90)) * Math.PI) / 180;
-    placeRoadside(lamp.group, a.p, (a.bearing + side * 90 + 360) % 360, 7.5);
-    lamps.push({ m, obj: lamp.group, setBeat: lamp.setBeat });
-    idx++;
-  }
-}
-
 // ---- things beside the road --------------------------------------------------------------------
 // Lamps, traffic lights and corner boards are put a few metres beside the route line; on a wide
 // road, or where another street runs there, that is on the tarmac. Once each is on screen, the
@@ -259,7 +237,7 @@ function checkRoadside(now: number): void {
 
 /**
  * The road glow on the music: one paint update when the beat moved enough, at most ~15 a second
- * (each update repaints the roads, not the tiles' layout), plus reactive neon streetlamps along the route.
+ * (each update repaints the roads, not the tiles' layout).
  */
 let beatEnv = 0;
 function pulseNeon(now: number, dt: number): void {
@@ -269,13 +247,11 @@ function pulseNeon(now: number, dt: number): void {
     : 0;
   // a kick lights the edges at once and they die away softly (not on/off with every sample)
   beatEnv = Math.max(beat, beatEnv * Math.exp(-dt / 0.24));
-  for (let i = 0; i < lamps.length; i++) lamps[i].setBeat(beatEnv);
   const target = Math.min(1, neonBase() + beatEnv * 0.85);
   if (Math.abs(target - neonShown) < 0.015 || now - neonAt < 33) return;
   neonShown = target;
   neonAt = now;
-  map.setPaintProperty('astra-neon', 'line-opacity', target * 0.8);
-  map.setPaintProperty('astra-neon-core', 'line-opacity', Math.min(1, target * 1.4));
+  map.setPaintProperty('astra-neon', 'line-opacity', target * 0.55);
 }
 
 /** Where the car was last: the latitude the map's metres are worked out for. */
@@ -292,28 +268,13 @@ function metres(m: number, minPx = 1): any {
   return ['interpolate', ['exponential', 2], ['zoom'], 12, Math.max(minPx, m / mpp(12)), 15, Math.max(minPx, m / mpp(15)), 22, m / mpp(22)];
 }
 
-/** The streets' widths on the ground by class (metres; the car is drawn [DrivePrefs.carScale] times life size). */
-const ROAD_M = { motorway: 18, primary: 14, secondary: 12, tertiary: 10.5, minor: 8, service: 5 };
-
-/** Road width by class: a thread far out, from zoom 15 its real (scaled) width in metres. */
-function roadWidth(k: number): any {
-  const classes: [any, number, number][] = [
-    // class, metres, pixels at zoom 12
-    [['motorway', 'trunk'], ROAD_M.motorway, 2.4], ['primary', ROAD_M.primary, 1.8], ['secondary', ROAD_M.secondary, 1.4],
-    ['tertiary', ROAD_M.tertiary, 1.1], [['minor', 'residential', 'living_street', 'unclassified'], ROAD_M.minor, 0.7],
-  ];
-  const w = (f: (m: number, px12: number) => number) =>
-    ['match', ['get', 'class'], ...classes.flatMap(([c, m, px]) => [c, f(m * k, px * k)]), f(ROAD_M.service * k, 0.4 * k)];
-  return ['interpolate', ['exponential', 2], ['zoom'],
-    12, w((_m, px) => px),
-    15, w((m) => m / mpp(15)),
-    22, w((m) => m / mpp(22))];
-}
+/** Every street's width on the ground, metres (the car is drawn [DrivePrefs.carScale] times life size). */
+const ROAD_W = 9;
 
 /** The buildings' colour: 'astra' = dark red, brighter with height (the old map's), else one colour. */
 function buildingPaint(): any {
   return prefs.buildingColor === 'astra'
-    ? ['interpolate', ['linear'], ['to-number', ['coalesce', ['get', 'render_height'], 0]], 0, '#160605', 30, '#2a0a08', 120, '#4e120d']
+    ? ['interpolate', ['linear'], ['to-number', ['coalesce', ['get', 'render_height'], 0]], 0, '#1c0705', 30, '#2b0a08', 120, '#47110c']
     : prefs.buildingColor;
 }
 
@@ -334,13 +295,15 @@ function addOwnLayers(): void {
   const beforeLabels = firstSymbolLayer();
 
   // route: a soft wide glow under a crisp core
-  map.addSource('route', { type: 'geojson', data: emptyFc(), lineMetrics: true });
+  // tolerance 0, cut up to zoom 20: the line keeps its exact shape at every zoom (simplified per
+  // tile it changed shape under the car as the tiles changed)
+  map.addSource('route', { type: 'geojson', data: emptyFc(), lineMetrics: true, tolerance: 0, maxzoom: 20 });
   map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': prefs.routeColor, 'line-width': metres(10, 8), 'line-opacity': 0.2, 'line-blur': metres(4, 4) } }, beforeLabels);
+    paint: { 'line-color': prefs.routeColor, 'line-width': metres(12, 8), 'line-opacity': 0.28, 'line-blur': metres(12, 8) } }, beforeLabels);
   // a black edge between the glow and the core: on a map of red neon streets the route is the one
   // line with a hard dark outline, so it reads first at a glance
   map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#000000', 'line-width': metres(4.6, 5), 'line-opacity': 0.85 } }, beforeLabels);
+    paint: { 'line-color': '#000000', 'line-width': metres(4.6, 5), 'line-opacity': 0.7, 'line-blur': metres(0.8, 1) } }, beforeLabels);
   map.addLayer({ id: 'route-core', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': prefs.routeColor, 'line-width': metres(3.4, 2.5), 'line-opacity': 0.95 } }, beforeLabels);
   // a white-hot centre: on a map of red roads the route still reads first
@@ -348,7 +311,7 @@ function addOwnLayers(): void {
     paint: { 'line-color': '#ffe6e2', 'line-width': metres(0.7, 1), 'line-opacity': 0.95, 'line-blur': 0.5 } }, beforeLabels);
   // the next turn, drawn on the road: a white arrow along the route through the corner, with a
   // black edge and an arrowhead where the turn ends (filled from updateGuidance, 400 m before it)
-  map.addSource('route-turn', { type: 'geojson', data: emptyFc() });
+  map.addSource('route-turn', { type: 'geojson', data: emptyFc(), tolerance: 0, maxzoom: 20 });
   map.addLayer({ id: 'route-turn-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
     paint: { 'line-color': '#000000', 'line-width': metres(3.8, 5), 'line-opacity': 0.9 } }, beforeLabels);
@@ -361,30 +324,17 @@ function addOwnLayers(): void {
   map.addLayer({ id: 'route-turn-head', type: 'fill', source: 'route-turn', filter: ['==', ['geometry-type'], 'Polygon'],
     paint: { 'fill-color': '#ffffff', 'fill-antialias': true } }, beforeLabels);
 
-  // neon: the streets' edges lit, a glowing line along each kerb (the road surface stays dark);
-  // it is also what lights up on the music. Drawn under the roads themselves, so where streets
-  // cross, the tarmac covers the edges and the glow is only along the kerbs. Two line layers.
+  // the music: the streets themselves light up red on the beat (one soft-edged layer over the
+  // road surfaces, under the route); in the neon theme they glow a little all the time
   const neonRoads: any = ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'], true, false];
-  const neonLayout: any = { 'line-cap': 'round', 'line-join': 'round', visibility: neonVisible() ? 'visible' : 'none' };
-  const underRoads = map.getStyle().layers.find((l) => (l as any)['source-layer'] === 'transportation' && l.type === 'line')?.id ?? 'route-glow';
   map.addLayer({
-    id: 'astra-neon', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 13, filter: neonRoads, layout: neonLayout,
+    id: 'astra-neon', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 13, filter: neonRoads,
+    layout: { 'line-cap': 'round', 'line-join': 'round', visibility: neonVisible() ? 'visible' : 'none' },
     paint: {
-      'line-color': '#ff2416',
-      'line-gap-width': roadWidth(1.02),
-      'line-width': metres(3.2, 3),
-      'line-blur': metres(2.6, 2),
-      'line-opacity': neonBase() * 0.8,
-    },
-  }, underRoads);
-  map.addLayer({
-    id: 'astra-neon-core', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 13, filter: neonRoads, layout: neonLayout,
-    paint: {
-      'line-color': '#ff8070',
-      'line-gap-width': roadWidth(1.04),
-      'line-width': metres(0.45, 0.8),
-      'line-blur': 0.6,
-      'line-opacity': Math.min(1, neonBase() * 1.4),
+      'line-color': '#ff2a16',
+      'line-width': metres(ROAD_W, 1),
+      'line-blur': metres(ROAD_W * 0.45, 1),
+      'line-opacity': neonBase(),
     },
   }, 'route-glow');
 
@@ -412,7 +362,7 @@ function addOwnLayers(): void {
       'fill-extrusion-vertical-gradient': true,
     },
   }, beforeLabels);
-  map.addSource('dest-building', { type: 'geojson', data: emptyFc() });
+  map.addSource('dest-building', { type: 'geojson', data: emptyFc(), tolerance: 0, maxzoom: 20 });
   map.addLayer({
     id: 'dest-building', type: 'fill-extrusion', source: 'dest-building',
     paint: {
@@ -589,11 +539,11 @@ function sunAltitudeDeg(lat: number, lon: number, date: Date): number {
 
 const AMBIENT_LOOK: Record<Ambient, { light: any; bg: string }> = {
   // a low warm sun: walls and roofs part in light and shade
-  day: { light: { anchor: 'viewport', position: [1.4, 210, 55], color: '#ffe2d8', intensity: 0.6 }, bg: '#0a0505' },
+  day: { light: { anchor: 'viewport', position: [1.4, 210, 55], color: '#ffe2d8', intensity: 0.6 }, bg: '#050202' },
   // the sun on the horizon: amber, long and soft
-  dusk: { light: { anchor: 'viewport', position: [1.5, 250, 75], color: '#ffb08a', intensity: 0.45 }, bg: '#080404' },
+  dusk: { light: { anchor: 'viewport', position: [1.5, 250, 75], color: '#ffb08a', intensity: 0.45 }, bg: '#040202' },
   // street lights: cool and dim, the route and the car's own lights carry the picture
-  night: { light: { anchor: 'viewport', position: [1.2, 180, 30], color: '#c8d2ff', intensity: 0.32 }, bg: '#050303' },
+  night: { light: { anchor: 'viewport', position: [1.2, 180, 30], color: '#c8d2ff', intensity: 0.32 }, bg: '#020101' },
 };
 
 function updateAmbient(now: number, force = false): void {
@@ -932,7 +882,6 @@ function setRoute(line: LngLat[], osrmSteps: any[]): void {
   }
   (map.getSource('route') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
   document.body.dataset.routing = '1';
-  rebuildRouteLamps();
   setReports(lastReports);
   if (prefs.trafficLights) loadSignals(line);
 }
@@ -1057,8 +1006,6 @@ function endRoute(): void {
   car.setTrack(null);
   car.arrows.setRoute(null);
   steps = [];
-  for (const l of lamps) removeRoadside(l.obj);
-  lamps = [];
   showCorner(null);
   (map.getSource('route') as GeoJSONSource)?.setData(emptyFc());
   showTurnArrow(null);
@@ -1128,6 +1075,9 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
   // Buildings are off while high up: the flight stays at frame rate.
   flying = true;
   setView('destination');
+  // the street names are placed again every frame of a flight and jitter: off until it lands
+  setRoadNames(false);
+  try {
   const startPos = car.pos ?? ([map.getCenter().lng, map.getCenter().lat] as LngLat);
   const hopDistM = distanceM(startPos, p);
   if (hopDistM > 350) {
@@ -1149,8 +1099,17 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
   await tilesReady(1000);
   highlightBuilding(p, housenumber);
   await flyTo({ center: p, zoom: 18.4, pitch: 66, bearing: (map.getBearing() + 68) % 360, duration: 2300 });
+  } finally {
+    setRoadNames(true);
+  }
   flying = false;
   setView('follow');
+}
+
+function setRoadNames(on: boolean): void {
+  for (const l of map.getStyle().layers) {
+    if ((l as any)['source-layer'] === 'transportation_name') map.setLayoutProperty(l.id, 'visibility', on ? 'visible' : 'none');
+  }
 }
 
 function easeCam(opts: maplibregl.EaseToOptions & { duration: number }): Promise<void> {
@@ -1401,7 +1360,6 @@ function setEmergency(active: boolean, side: 'left' | 'right' = 'right', text = 
   emergency.visible = active;
   emergencySide = side;
   // its scene: the red and blue light sweeping past on the road, the lane to keep free
-  car.tightDepth = !active;
   if (active && !car.studioMode && sceneWanted.mode === 'nav_drive') { emergencyScene = true; setScene('emergency'); }
   else if (!active && emergencyScene) { emergencyScene = false; if (sceneWanted.mode === 'emergency') setScene('nav_drive'); }
   const banner = document.getElementById('emergency')!;
@@ -1577,10 +1535,9 @@ const AstraDrive = {
       map.setPaintProperty('route-core', 'line-color', prefs.routeColor);
       map.setPaintProperty('route-glow', 'line-color', prefs.routeColor);
       if (map.getLayer('astra-neon')) {
-        for (const id of ['astra-neon', 'astra-neon-core']) map.setLayoutProperty(id, 'visibility', neonVisible() ? 'visible' : 'none');
+        map.setLayoutProperty('astra-neon', 'visibility', neonVisible() ? 'visible' : 'none');
         neonShown = -1;
       }
-      rebuildRouteLamps();
       qualityNow = prefs.quality;
       map.setPixelRatio(pixelRatio());
       updateAmbient(performance.now(), true);
