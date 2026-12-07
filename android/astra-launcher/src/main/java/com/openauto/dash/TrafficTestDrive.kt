@@ -62,6 +62,21 @@ internal object TrafficTestDrive {
 
     @Volatile private var manualSpeed = false
 
+    /**
+     * Where the test drive starts and where it goes, as typed in the settings (an address, a town,
+     * a place's name): blank = from where the car is, to a random road 2.6 km away.
+     */
+    private const val PREFS = "astra_test_drive"
+    fun startText(context: Context): String = prefs(context).getString("from", "").orEmpty()
+    fun goalText(context: Context): String = prefs(context).getString("to", "").orEmpty()
+    fun setFrom(context: Context, v: String) = prefs(context).edit().putString("from", v.take(120)).apply()
+    fun setTo(context: Context, v: String) = prefs(context).edit().putString("to", v.take(120)).apply()
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private val _note = MutableStateFlow("")
+    /** What the last start made of the typed places ("Van Utrecht Centraal naar ..." or why not). */
+    val note: StateFlow<String> = _note.asStateFlow()
+
     private var job: Job? = null
     private var savedLoc: Location? = null
     private var savedTrip: TripState = TripState()
@@ -97,10 +112,24 @@ internal object TrafficTestDrive {
 
         job = scope.launch {
             try {
-                val baseLat = savedLoc?.latitude ?: LastMapCamera.load(app)?.latitude ?: 51.5650
-                val baseLng = savedLoc?.longitude ?: LastMapCamera.load(app)?.longitude ?: 5.0650
+                var baseLat = savedLoc?.latitude ?: LastMapCamera.load(app)?.latitude ?: 51.5650
+                var baseLng = savedLoc?.longitude ?: LastMapCamera.load(app)?.longitude ?: 5.0650
+                // the places typed in the settings, looked up (OpenStreetMap); one not found: as blank
+                val fromText = startText(app).trim()
+                val toText = goalText(app).trim()
+                val fromPlace = if (fromText.isEmpty()) null else withContext(Dispatchers.IO) {
+                    runCatching { PlaceSearch.find(fromText, baseLat, baseLng) }.getOrNull()
+                }
+                if (fromPlace != null) { baseLat = fromPlace.lat; baseLng = fromPlace.lng }
+                val toPlace = if (toText.isEmpty()) null else withContext(Dispatchers.IO) {
+                    runCatching { PlaceSearch.find(toText, baseLat, baseLng) }.getOrNull()
+                }
+                _note.value = buildString {
+                    append(if (fromPlace != null) "Van ${fromPlace.name}" else if (fromText.isNotEmpty()) "\"$fromText\" niet gevonden: van de auto" else "Van de auto")
+                    append(if (toPlace != null) " naar ${toPlace.name}" else if (toText.isNotEmpty()) ", \"$toText\" niet gevonden: willekeurige weg" else " naar een willekeurige weg")
+                }
                 val randomBearing = Random.nextDouble(0.0, 360.0)
-                val destLatLng = offsetLatLng(baseLat, baseLng, randomBearing, 2_600.0)
+                val destLatLng = toPlace?.let { it.lat to it.lng } ?: offsetLatLng(baseLat, baseLng, randomBearing, 2_600.0)
                 val origin = Point.fromLngLat(baseLng, baseLat)
                 val dest = Point.fromLngLat(destLatLng.second, destLatLng.first)
 
@@ -113,7 +142,7 @@ internal object TrafficTestDrive {
                     ?: syntheticLoop(baseLat, baseLng, randomBearing)
 
                 if (route != null) {
-                    InAppNav.start(app, route, dest, "Testrit · random weg")
+                    InAppNav.start(app, route, dest, "Testrit · " + (toPlace?.name ?: "random weg"))
                 }
                 val path = resamplePath(rawPts, STEP_M)
                 if (path.size < 20) {

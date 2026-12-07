@@ -385,6 +385,7 @@ internal fun PhonePane() {
 
     Spacer(Modifier.height(8.dp))
     SettingsSection("Astra Link Sync")
+    YouTubeCastCard()
     var ytCast by remember { mutableStateOf(CarSyncConfig.youtubeCastSync(context)) }
     SettingsToggle(
         Icons.Filled.PhoneAndroid,

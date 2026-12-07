@@ -143,8 +143,11 @@ object CarSyncConfig {
         }
     }
 
-    /** [chosen]: the driver already picked this app over the other one playing (MediaChoice). */
-    fun handleOpenMedia(context: Context, msg: OpenMedia, chosen: Boolean = false) {
+    /**
+     * [chosen]: the driver already picked this app over the other one playing (MediaChoice).
+     * [fromCast]: cast to this screen from the phone's YouTube / YouTube Music ([YouTubeCast]).
+     */
+    fun handleOpenMedia(context: Context, msg: OpenMedia, chosen: Boolean = false, fromCast: Boolean = false) {
         val app = msg.app.lowercase()
         if (app.startsWith("control_")) {
             val media = CarMediaController.shared(context)
@@ -174,8 +177,11 @@ object CarSyncConfig {
         }
         val isYoutube = app == "youtube"
         val isYtMusic = app == "ytmusic"
-        if (isYoutube && !youtubeCastSync(context)) return
-        if (isYtMusic && !ytMusicAppSync(context)) return
+        // the cast receiver replaces the Link app's own detection of what plays on the phone: with
+        // it on, only a real cast (the phone's cast button) puts a video here
+        if ((isYoutube || isYtMusic) && !fromCast && YouTubeCast.replacesMirroring(context)) return
+        if (isYoutube && !fromCast && !youtubeCastSync(context)) return
+        if (isYtMusic && !fromCast && !ytMusicAppSync(context)) return
 
         val query = listOf(msg.title, msg.artist).filter { it.isNotBlank() }.joinToString(" ").trim()
         if (query.isBlank() && msg.url.isBlank()) return
@@ -188,7 +194,7 @@ object CarSyncConfig {
 
         val targetPkg = if (isYtMusic) YTM_PKG else YT_PKG
         // YouTube while YouTube Music plays (or the other way round): ask first, never both at once
-        if (!chosen && !MediaChoice.mayStart(context, targetPkg) { handleOpenMedia(context, msg, chosen = true) }) return
+        if (!chosen && !MediaChoice.mayStart(context, targetPkg) { handleOpenMedia(context, msg, chosen = true, fromCast = fromCast) }) return
         // This very video is on the screen already, in the app this unit opened with it: opening
         // it again would restart it, buffer it again and take seconds. Put that player where the
         // phone is instead, and start it when it was paused: the cast then feels like one player.

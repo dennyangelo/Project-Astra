@@ -130,6 +130,10 @@ internal object AstraDrive {
     private val _scenes = MutableStateFlow(true)
     private val _onScreen = MutableStateFlow(false)
 
+    private val _mapView = MutableStateFlow("follow")
+    /** The full map's view ('follow', 'explore', 'free'...): while one looks around, a swipe belongs to the map. */
+    val mapView: StateFlow<String> = _mapView
+
     /**
      * Astra Drive is on screen and shows the doors / belt itself: the pop-ups ([DoorAlertOverlay],
      * [BeltAlertOverlay]) stay away. Only while the tile is really visible: with Waze or another
@@ -463,6 +467,21 @@ internal object AstraDrive {
             }
         }
 
+        /** An Overpass (OpenStreetMap) query for the page: asked here, its answer through AstraDrive.overpassResult. */
+        @JavascriptInterface
+        fun overpass(id: Int, query: String?) {
+            val q = query ?: return
+            scope.launch {
+                val json = withContext(Dispatchers.IO) { overpassPost(q) }
+                js("AstraDrive.overpassResult($id,${JSONObject.quote(json ?: "")})")
+            }
+        }
+
+        @JavascriptInterface
+        fun view(v: String?) {
+            _mapView.value = v ?: "follow"
+        }
+
         @JavascriptInterface
         fun stop() {
             main.post { InAppNav.stop() }
@@ -483,6 +502,20 @@ internal object AstraDrive {
     }
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+    /** The first Overpass server that answers [query], or null. */
+    private fun overpassPost(query: String): String? {
+        val client = Http.client.newBuilder().callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build()
+        for (server in listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter")) {
+            val body = okhttp3.FormBody.Builder().add("data", query).build()
+            val req = okhttp3.Request.Builder().url(server).header("User-Agent", OVERPASS_AGENT).post(body).build()
+            val got = runCatching {
+                client.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+            }.onFailure { Log.w(TAG, "overpass $server: ${it.message}") }.getOrNull()
+            if (!got.isNullOrBlank()) return got
+        }
+        return null
+    }
 
     private fun photon(q: String, lat: Double, lon: Double): String =
         httpGet("https://photon.komoot.io/api/?q=${enc(q)}&lat=$lat&lon=$lon&limit=6&lang=default")
@@ -901,7 +934,9 @@ internal fun AstraDrivePanel(modifier: Modifier = Modifier, frame: String = "ful
         AstraDrive.attach(container, frame)
         onDispose { AstraDrive.detach(container) }
     }
-    androidx.compose.foundation.layout.Box(modifier) {
+    // looking around on the map (double tap): a swipe up moves the map, it does not switch the screen
+    val view by AstraDrive.mapView.collectAsState()
+    androidx.compose.foundation.layout.Box(modifier.noHomeSwipe(frame == "full" && view != "follow")) {
         AndroidView(factory = { container }, modifier = Modifier.matchParentSize())
         // a test drive on the full map: its speed by hand, live (the car eases to it)
         if (frame == "full") TestDriveSpeed(Modifier.align(androidx.compose.ui.Alignment.BottomEnd))

@@ -177,6 +177,29 @@ internal fun AstraDriveSettingsPane() {
                 (c as? Activity)?.finish()
             }
         }
+        // where the test drive starts and goes (blank: from the car, to a random road)
+        var tdFrom by remember { mutableStateOf(TrafficTestDrive.startText(context)) }
+        var tdTo by remember { mutableStateOf(TrafficTestDrive.goalText(context)) }
+        val tdNote by TrafficTestDrive.note.collectAsState()
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text("Testrit plek", color = DTextHi, fontSize = 15.sp)
+            Text("Adres, plaats of naam. Leeg: vanaf de auto, naar een willekeurige weg.", color = DTextLo, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            val tdColors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = DRed, unfocusedBorderColor = DLine, cursorColor = DRed,
+                focusedTextColor = DTextHi, unfocusedTextColor = DTextHi, focusedLabelColor = DRed, unfocusedLabelColor = DTextLo
+            )
+            OutlinedTextField(
+                value = tdFrom, onValueChange = { tdFrom = it.take(120); TrafficTestDrive.setFrom(context, tdFrom) },
+                label = { Text("Vanaf") }, singleLine = true, colors = tdColors, modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = tdTo, onValueChange = { tdTo = it.take(120); TrafficTestDrive.setTo(context, tdTo) },
+                label = { Text("Naar") }, singleLine = true, colors = tdColors, modifier = Modifier.fillMaxWidth()
+            )
+            if (tdNote.isNotBlank()) Text(tdNote, color = DTextLo, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+        }
         val testKmh by TrafficTestDrive.targetSpeedKmh.collectAsState()
         DSlider("Testrit snelheid", "Hoe hard de testrit rijdt. Ook tijdens de rit aan te passen (op de kaart of in Astra Link): de auto trekt er rustig naartoe op of remt af.",
             testKmh, 0f..TrafficTestDrive.MAX_TARGET_KMH, { "${it.roundToInt()} km/h" }) { TrafficTestDrive.setTargetSpeed(it.roundToInt().toFloat()) }

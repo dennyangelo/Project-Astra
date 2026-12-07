@@ -73,6 +73,8 @@ class DashApp : Application() {
         // RustDesk's server (the unit's remote screen), which the firmware keeps from starting at boot:
         // from the process start, so it runs after a reboot before the home screen is ever shown.
         RustDeskKeeper.start(this)
+        // a screen YouTube and YouTube Music on the phone cast to (their cast button, or a TV code)
+        YouTubeCast.start(this)
     }
 
     // Short on memory: the shared 3D view (a whole WebView) goes first; it is rebuilt when next needed.

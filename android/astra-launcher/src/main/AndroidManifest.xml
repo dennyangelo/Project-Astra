@@ -42,6 +42,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- The Wi-Fi switch tile (RadioSwitches.kt); Android 10 also wants the shell for it. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- YouTube cast to Astra: the phone finds the unit by a multicast search (SSDP/DIAL) -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Do Not Disturb from the Quick switches tile, once the driver gives the access (QuickSwitches.kt). -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Joining and leaving Wi-Fi networks and connecting Bluetooth devices from their tiles

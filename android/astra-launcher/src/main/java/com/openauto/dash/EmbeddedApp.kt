@@ -2346,6 +2346,8 @@ internal fun EmbeddedAppCard(packageName: String, label: String, modifier: Modif
     val dpi = (LocalDensity.current.density * 160).toInt()
     Box(
         modifier = modifier
+            // the app's own swipes stay the app's (no Home → GTA → cover switch over it)
+            .noHomeSwipe()
             .then(if (painted && status == EmbeddedApp.Status.SHOWN) Modifier else Modifier.background(DashColors.Card))
             // On screen once half of it shows: the pages beside the current one
             // are kept, off screen, and the app's picture belongs on the one seen.

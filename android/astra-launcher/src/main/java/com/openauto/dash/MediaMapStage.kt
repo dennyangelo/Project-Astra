@@ -289,6 +289,15 @@ object MediaMapStage {
      * (the cover or video with the round map), the album cover (or video) on its own, and back Home.
      * The full map stays one tap on the round map away.
      */
+    /** The app the music plays in, in front (a tap on the track's title). */
+    fun openMusicApp(context: Context, pkg: String) {
+        if (pkg.isBlank()) return
+        val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: return
+        runCatching {
+            context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
+        }.onFailure { Log.w(TAG, "openMusicApp($pkg): ${it.message}") }
+    }
+
     fun cycleHome(context: Context) {
         when {
             !_active.value -> openMediaStage(context)
@@ -671,9 +680,12 @@ private fun FullscreenAlbumArtworkBackdrop(
     fallbackTitle: String,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val art = media.artwork
     val title = media.title.ifBlank { fallbackTitle.ifBlank { "Muziek" } }
     val artist = media.artist.ifBlank { media.station }
+    // a track with a video (YouTube, YouTube Music): the video fills the screen; else the small cover
+    val videoId = remember(media.title, media.mediaId, media.packageName) { AlbumVideo.videoIdFor(media) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -684,6 +696,33 @@ private fun FullscreenAlbumArtworkBackdrop(
             ),
         contentAlignment = Alignment.Center
     ) {
+        if (videoId != null) {
+            // the dimmed cover until the video is there (it fades in over it)
+            if (art != null) Image(
+                bitmap = art.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().alpha(0.32f)
+            )
+            AlbumVideoLayer(media, Modifier.fillMaxSize())
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color(0xCC040406)))
+                )
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 240.dp, end = 36.dp, bottom = 40.dp)
+                    .clickable { MediaMapStage.openMusicApp(context, media.packageName) }
+            ) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (artist.isNotBlank()) Text(artist, color = Color(0xCCFFFFFF), style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            return@Box
+        }
         if (art != null) {
             Image(
                 bitmap = art.asImageBitmap(),
@@ -724,6 +763,7 @@ private fun FullscreenAlbumArtworkBackdrop(
                 }
                 Text(
                     text = title,
+                    modifier = Modifier.clickable { MediaMapStage.openMusicApp(context, media.packageName) },
                     color = Color.White,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
@@ -762,6 +802,7 @@ private fun FullscreenAlbumArtworkBackdrop(
                 }
                 Text(
                     text = title,
+                    modifier = Modifier.clickable { MediaMapStage.openMusicApp(context, media.packageName) },
                     color = Color.White,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
@@ -1079,6 +1120,7 @@ private fun MiniVisualizerWidget(
             ) {
                 Text(
                     text = media.title.ifBlank { stageTitle.ifBlank { "YouTube Theater" } },
+                    modifier = Modifier.clickable { MediaMapStage.openMusicApp(context, media.packageName) },
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,

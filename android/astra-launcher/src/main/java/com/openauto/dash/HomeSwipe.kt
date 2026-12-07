@@ -2,7 +2,16 @@ package com.openauto.dash
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import java.util.concurrent.ConcurrentHashMap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
@@ -14,7 +23,30 @@ import kotlin.math.abs
  * touch is the swipe's (the map under it is told it was cancelled). A sideways drag, a second finger
  * or a slow drag is left alone for whatever is under the finger.
  */
-internal fun Modifier.homeSwipeUp(onSwipe: () -> Unit): Modifier = pointerInput(Unit) {
+internal fun Modifier.homeSwipeUp(onSwipe: () -> Unit): Modifier = composed {
+    val origin = remember { floatArrayOf(0f, 0f) }
+    onGloballyPositioned { val p = it.positionInRoot(); origin[0] = p.x; origin[1] = p.y }
+        .pointerInput(Unit) { swipeUp(origin, onSwipe) }
+}
+
+/**
+ * Places where a swipe up is not the screen's: an app shown in a tile (its own scrolling), the map
+ * while one looks around on it. Each [noHomeSwipe] puts its bounds (in the window) here.
+ */
+internal object NoHomeSwipe {
+    val zones = ConcurrentHashMap<Any, Rect>()
+    fun covers(p: Offset): Boolean = zones.values.any { it.contains(p) }
+}
+
+/** A swipe up over this is left to it (while [enabled]): see [NoHomeSwipe]. */
+internal fun Modifier.noHomeSwipe(enabled: Boolean = true): Modifier = composed {
+    val key = remember { Any() }
+    DisposableEffect(key) { onDispose { NoHomeSwipe.zones.remove(key) } }
+    if (!enabled) NoHomeSwipe.zones.remove(key)
+    onGloballyPositioned { if (enabled) NoHomeSwipe.zones[key] = it.boundsInRoot() else NoHomeSwipe.zones.remove(key) }
+}
+
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.swipeUp(origin: FloatArray, onSwipe: () -> Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val w = size.width.toFloat()
@@ -22,6 +54,8 @@ internal fun Modifier.homeSwipeUp(onSwipe: () -> Unit): Modifier = pointerInput(
         val p0 = down.position
         // from the middle: not near the edges (the system's own gestures, the bars, the cards)
         if (p0.x < w * 0.2f || p0.x > w * 0.8f || p0.y < h * 0.3f || p0.y > h * 0.85f) return@awaitEachGesture
+        // not over an app in a tile, nor the map one is looking around on
+        if (NoHomeSwipe.covers(Offset(p0.x + origin[0], p0.y + origin[1]))) return@awaitEachGesture
         val t0 = down.uptimeMillis
         while (true) {
             val ev = awaitPointerEvent(PointerEventPass.Initial)
