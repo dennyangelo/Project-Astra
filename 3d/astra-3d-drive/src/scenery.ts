@@ -114,9 +114,10 @@ export function emergencyGuide(): THREE.Group {
   chevron.lineTo(-0.55, 0); chevron.lineTo(-0.9, 0); chevron.closePath();
   const chevGeo = new THREE.ShapeGeometry(chevron);
   for (let i = 0; i < 5; i++) {
-    const m = new THREE.Mesh(chevGeo, new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(0, 0.04, 5 + i * 3.2);
+    const m = new THREE.Mesh(chevGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+    // flat on the road with its tip ahead (+z): the shape's +y turned onto the car's +z
+    m.rotation.x = Math.PI / 2;
+    m.position.set(0, 0.04, 4 + i * 2.6);
     m.name = 'chev';
     group.add(m);
   }
@@ -138,8 +139,9 @@ export function updateEmergencyGuide(g: THREE.Object3D, now: number, side: 'left
   const t = now / 1000;
   g.children.forEach((c, i) => {
     if (c.name === 'chev') {
-      c.rotation.z = dir * -0.75; // point diagonally towards the side to move to
-      c.position.x = dir * (0.4 + ((t * 1.6 + i * 0.2) % 1) * 0.8);
+      // ahead and over to the side to move to, one after the other (a wave running forward)
+      c.rotation.z = -dir * 0.55;
+      c.position.x = dir * (0.6 + i * 0.35);
       ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.65 * Math.max(0, Math.sin(t * 6 - i * 0.7));
     } else if (c.name === 'corridor') {
       c.position.x = -dir * 3.4;

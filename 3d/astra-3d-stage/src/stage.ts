@@ -145,12 +145,29 @@ function renderOnceNow(dtMs = 16) {
   engine.renderStudio(rendererRef, dtMs);
 }
 
+/**
+ * The canvas always the size of its box, checked every frame: the WebView is moved between hosts
+ * of other shapes (the split reverse view, a popup) and a missed resize drew the old shape
+ * stretched into the new one. Never stretched: the camera's aspect follows too.
+ */
+let fitW = 0, fitH = 0;
+function fitToMount() {
+  const m = document.getElementById('canvas-wrap');
+  if (!m || !engine || !rendererRef) return;
+  const w = m.clientWidth, h = m.clientHeight;
+  if (w <= 0 || h <= 0 || (w === fitW && h === fitH)) return;
+  fitW = w; fitH = h;
+  engine.setAspect(w / h);
+  rendererRef.setSize(w, h, false);
+}
+
 function tick() {
   rafId = 0;
   if (isPaused || !engine || !rendererRef) return;
   const now = performance.now();
   const dtMs = Math.min(33, Math.max(1, now - lastTime));
   lastTime = now;
+  fitToMount();
   engine.renderStudio(rendererRef, dtMs);
   rafId = requestAnimationFrame(tick);
 }
@@ -187,7 +204,9 @@ const win = window as unknown as {
     rL: unknown,
     rC: unknown,
     rR: unknown,
-    sides: unknown
+    sides: unknown,
+    frontFitted?: unknown,
+    rearFitted?: unknown
   ) => void;
   __setRearCam?: (
     steerTenths: unknown,
@@ -202,7 +221,9 @@ const win = window as unknown as {
     showStatic: unknown,
     showBoot: unknown,
     transparent: unknown,
-    glowStyle: unknown
+    glowStyle: unknown,
+    frontFitted?: unknown,
+    rearFitted?: unknown
   ) => void;
   __setStyle?: (opts: Partial<StagePrefs>) => void;
   __playEnter?: () => void;
@@ -293,9 +314,9 @@ win.__setSeatbelts = (fl, fr, rl, rc, rr) => {
   scheduleTick();
 };
 
-win.__setPdc = (fL, fC, fR, rL, rC, rR, sides) => {
+win.__setPdc = (fL, fC, fR, rL, rC, rR, sides, frontFitted, rearFitted) => {
   if (!engine) return;
-  engine.setPdcArray([fL, fC, fR, rL, rC, rR, sides]);
+  engine.setPdcArray([fL, fC, fR, rL, rC, rR, sides, frontFitted, rearFitted]);
   isPaused = false;
   updateHud();
   scheduleTick();
@@ -314,7 +335,9 @@ win.__setRearCam = (
   showStatic,
   showBoot,
   transparent,
-  glowStyle
+  glowStyle,
+  frontFitted,
+  rearFitted
 ) => {
   if (!engine) return;
   const prevView = engine.state.rearCam.viewIdx;
@@ -334,6 +357,8 @@ win.__setRearCam = (
       showBoot,
       transparent,
       glowStyle,
+      frontFitted,
+      rearFitted,
     ],
     false
   );

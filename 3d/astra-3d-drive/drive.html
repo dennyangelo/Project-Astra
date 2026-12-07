@@ -9,7 +9,6 @@
   :root { --red: #ff1a12; --glow: 0 0 18px rgba(255,26,18,.55); }
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: Roboto, "Segoe UI", Arial, sans-serif; color: #fff; -webkit-user-select: none; user-select: none; }
   #map { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
-  #fog { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; }
   #blur { position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none;
     -webkit-mask-image: radial-gradient(ellipse 62% 58% at 50% 62%, transparent 55%, #000 100%);
             mask-image: radial-gradient(ellipse 62% 58% at 50% 62%, transparent 55%, #000 100%); }
@@ -81,7 +80,6 @@
 <body data-view="follow" data-routing="0">
 <div id="sim">SIM</div>
   <div id="map"></div>
-  <div id="fog"></div>
   <div id="blur"></div>
   <div id="maneuver" class="card"><svg viewBox="0 0 24 24"><path d=""/></svg><div><div class="dist"></div><div class="street"></div></div></div>
   <div id="lanes" class="card"></div>

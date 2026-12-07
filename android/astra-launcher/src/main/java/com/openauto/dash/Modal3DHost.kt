@@ -147,6 +147,21 @@ internal object Modal3DHost {
         ) 1 else 0
         return intArrayOf(fL, fC, fR, rL, rC, rR, sidesActive)
     }
+
+    /**
+     * Which ends the scene shows, as two flags: the ends the car has (Astra Drive's parking
+     * hardware setting) that report anything; with no report from either, the setting alone.
+     */
+    internal fun parkingEnds(context: Context, radar: Radar): List<Int> {
+        val p = AstraDrive.prefs(context)
+        val front = p.getBoolean(AstraDrive.PDC_FRONT.name, true)
+        val rear = p.getBoolean(AstraDrive.PDC_REAR.name, true)
+        val seesFront = radar.front.any { it != null }
+        val seesRear = radar.rear.any { it != null }
+        val f = front && seesFront
+        val r = rear && seesRear
+        return if (f || r) listOf(if (f) 1 else 0, if (r) 1 else 0) else listOf(if (front) 1 else 0, if (rear) 1 else 0)
+    }
 }
 
 @Composable
@@ -216,7 +231,8 @@ internal fun Pdc3DModalWebView(
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val args = remember(radar) { Modal3DHost.radarToPdcArgs(radar).toList() }
+    val context = LocalContext.current
+    val args = remember(radar) { Modal3DHost.radarToPdcArgs(radar).toList() + Modal3DHost.parkingEnds(context, radar) }
 
     Modal3DSceneHost(
         mode = Astra3DStage.Mode.PDC,
@@ -243,12 +259,13 @@ internal fun RearCam3DModalWebView(
     modifier: Modifier = Modifier,
 ) {
     val pdcArgs = Modal3DHost.radarToPdcArgs(radar)
+    val ends = Modal3DHost.parkingEnds(LocalContext.current, radar)
     val steerTenths = remember(steeringDeg) { (steeringDeg.coerceIn(-34f, 34f) * 10f).roundToInt() }
     val args = remember(
         steerTenths,
         pdcArgs[0], pdcArgs[1], pdcArgs[2],
         pdcArgs[3], pdcArgs[4], pdcArgs[5], pdcArgs[6],
-        viewIdx, showStaticGuides, showBootLine, transparent, glowStyle,
+        viewIdx, showStaticGuides, showBootLine, transparent, glowStyle, ends,
     ) {
         listOf(
             steerTenths,
@@ -259,7 +276,7 @@ internal fun RearCam3DModalWebView(
             if (showBootLine) 1 else 0,
             if (transparent) 1 else 0,
             if (glowStyle) 1 else 0,
-        )
+        ) + ends
     }
 
     Modal3DSceneHost(

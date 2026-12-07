@@ -885,26 +885,56 @@ private class Above(val pose: Pose?, val version: Int, val ground: Boolean, val 
 
 /** The radar from above in the look the driver chose ([ReverseRadarLook]): the reverse view's own, or the parking radar alert's. */
 @Composable
-private fun RadarArea(modifier: Modifier, radar: Radar?, steering: Float?, top: CarView?, lookStyle: CarLookStyle, above: Above) {
-    if (Modal3DHost.use3dPdc(LocalContext.current)) {
-        val roadSteerDeg = (steering ?: 0f) / CarShape.STEERING_RATIO
-        RearCam3DModalWebView(
-            radar = radar ?: NO_RADAR,
-            steeringDeg = roadSteerDeg,
-            showStaticGuides = true,
-            showBootLine = above.tailgate > 0f,
-            transparent = false,
-            viewIdx = 1,
-            embedded = true,
-            onDismiss = null,
-            modifier = modifier
-        )
+private fun RadarArea(
+    modifier: Modifier, radar: Radar?, steering: Float?, top: CarView?, lookStyle: CarLookStyle, above: Above,
+    allow3d: Boolean = true
+) {
+    // The 3D sensors (one 3D view at a time: when the camera's picture carries the 3D lines, the
+    // radar beside it is the flat one). No driving lines here: those belong on the camera.
+    if (allow3d && Modal3DHost.use3dPdc(LocalContext.current)) {
+        Pdc3DModalWebView(radar = radar ?: NO_RADAR, embedded = true, onDismiss = null, modifier = modifier)
         return
     }
     if (above.look == ReverseRadarLook.ALERT) {
         RadarFromAbove(radar ?: NO_RADAR, modifier)
     } else Canvas(modifier) { fromAbove(radar, steering, top, lookStyle, above) }
 }
+
+/**
+ * The lines over the camera's picture. With the 3D look on, Astra's own animated lines seen from
+ * the camera itself (on the tailgate, looking back), drawn see-through over the picture; else the
+ * flat lines lined up with [calibration].
+ */
+@Composable
+private fun CameraLines(
+    modifier: Modifier, radar: Radar?, steering: Float?, tailgate: Float, calibration: ReverseCalibration
+) {
+    if (Modal3DHost.use3dPdc(LocalContext.current)) {
+        RearCam3DModalWebView(
+            radar = radar ?: NO_RADAR,
+            steeringDeg = (steering ?: 0f) / CarShape.STEERING_RATIO,
+            showStaticGuides = true,
+            showBootLine = tailgate > 0f,
+            transparent = true,
+            viewIdx = 0,
+            embedded = true,
+            onDismiss = null,
+            modifier = modifier
+        )
+        return
+    }
+    Canvas(modifier) {
+        val g = Ground(size.width, size.height, calibration)
+        fixedLines(g, shadow = true)
+        if (steering != null) steeringLines(g, steering)
+        fixedLines(g, shadow = false)
+        if (tailgate > 0f) tailgateLine(g, tailgate)
+    }
+}
+
+/** True when [CameraLines] takes the one 3D view (the radar next to it then draws flat). */
+@Composable
+private fun linesIn3d(): Boolean = Modal3DHost.use3dPdc(LocalContext.current)
 
 /** No sensor at all, for the alert's look before the car has sent any. */
 private val NO_RADAR = Radar(emptyList(), emptyList(), emptyList(), emptyList())
@@ -1091,7 +1121,7 @@ internal fun ReverseSecondScreen() {
         when (shown) {
             ReverseLayout.RADAR -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Nearest(radar)
-                RadarArea(Modifier.weight(1f).fillMaxWidth(), radar, shownSteering, top, lookStyle, above)
+                RadarArea(Modifier.weight(1f).fillMaxWidth(), radar, shownSteering, top, lookStyle, above, allow3d = false)
             }
             ReverseLayout.CAMERA -> Box(Modifier.fillMaxSize()) {
                 Picture(Modifier.fillMaxSize())
@@ -1101,7 +1131,7 @@ internal fun ReverseSecondScreen() {
                 val panels = SplitPanels(maxWidth, maxHeight)
                 Column(panels.radar.background(ReverseInk.Chip).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Nearest(radar, compact = true)
-                    RadarArea(Modifier.weight(1f).fillMaxWidth(), radar, shownSteering, top, lookStyle, above)
+                    RadarArea(Modifier.weight(1f).fillMaxWidth(), radar, shownSteering, top, lookStyle, above, allow3d = false)
                 }
                 Box(panels.camera.background(Color.Black)) { Picture(panels.picture.align(Alignment.Center)) }
             }
@@ -1121,13 +1151,7 @@ private fun FullScreen(
             RadarArea(Modifier.fillMaxSize().background(ReverseInk.PanelSolid).padding(24.dp), radar, steering, top, lookStyle, above)
         } else {
             if (preview) Box(Modifier.fillMaxSize().background(Color(0xFF2B2C2E)))
-            if (pictureUp) Canvas(Modifier.fillMaxSize()) {
-                val g = Ground(size.width, size.height, calibration)
-                fixedLines(g, shadow = true)
-                if (steering != null) steeringLines(g, steering)
-                fixedLines(g, shadow = false)
-                if (tailgate > 0f) tailgateLine(g, tailgate)
-            }
+            if (pictureUp) CameraLines(Modifier.fillMaxSize(), radar, steering, tailgate, calibration)
             if (layout == ReverseLayout.BOTH && pictureUp && !adjusting) {
                 // In the corner over the far end of the picture, the least useful part when backing up.
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1138,7 +1162,7 @@ private fun FullScreen(
                             .width(maxWidth * 0.26f)
                             .height(maxHeight * 0.62f)
                             .padding(10.dp),
-                        radar, steering, top, lookStyle, above
+                        radar, steering, top, lookStyle, above, allow3d = !linesIn3d()
                     )
                 }
             }
@@ -1153,22 +1177,8 @@ private fun FullScreen(
                     RadarSpot.BOTTOM_RIGHT -> Modifier.align(Alignment.BottomEnd).padding(16.dp).fillMaxWidth(0.26f).fillMaxHeight(0.45f)
                 }
                 val backed = if (spot == RadarSpot.BOTTOM) box else box.clip(DashShape.Large).background(Color.Black.copy(alpha = 0.45f)).padding(8.dp)
-                if (Modal3DHost.use3dPdc(LocalContext.current)) {
-                    val roadSteerDeg = (steering ?: 0f) / CarShape.STEERING_RATIO
-                    RearCam3DModalWebView(
-                        radar = radar,
-                        steeringDeg = roadSteerDeg,
-                        showStaticGuides = true,
-                        showBootLine = tailgate > 0f,
-                        transparent = false,
-                        viewIdx = 1,
-                        embedded = true,
-                        onDismiss = null,
-                        modifier = backed.alpha(0.92f)
-                    )
-                } else {
-                    RadarFromAbove(radar, backed.alpha(0.9f))
-                }
+                // the picture carries the 3D lines: the corner radar is the flat one
+                RadarFromAbove(radar, backed.alpha(0.9f))
             }
         }
         // Everything along the top, over the far end of the picture: the bottom, right behind the bumper, stays clear.
@@ -1244,19 +1254,13 @@ private fun SplitScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Nearest(radar, compact = true)
-            RadarArea(Modifier.weight(1f).fillMaxWidth(), radar, steering, top, lookStyle, above)
+            RadarArea(Modifier.weight(1f).fillMaxWidth(), radar, steering, top, lookStyle, above, allow3d = !linesIn3d())
             LayoutChips(layout)
         }
         Box(panels.camera) {
             Box(panels.picture.align(Alignment.Center)) {
                 if (preview) Box(Modifier.fillMaxSize().background(Color(0xFF2B2C2E)))
-                if (preview || live) Canvas(Modifier.fillMaxSize()) {
-                    val g = Ground(size.width, size.height, calibration)
-                    fixedLines(g, shadow = true)
-                    if (steering != null) steeringLines(g, steering)
-                    fixedLines(g, shadow = false)
-                    if (tailgate > 0f) tailgateLine(g, tailgate)
-                }
+                if (preview || live) CameraLines(Modifier.fillMaxSize(), radar, steering, tailgate, calibration)
             }
             // The notes wrap beside the buttons rather than run under them.
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

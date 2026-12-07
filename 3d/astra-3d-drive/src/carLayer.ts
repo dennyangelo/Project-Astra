@@ -132,12 +132,16 @@ export class AstraCarLayer implements CustomLayerInterface {
   private onTrack = false;
   /** How fast the GPS heading turns (degrees/s), from the last two fixes: carried on between fixes. */
   private fixYawRate = 0;
+  /** The shown body's yaw rate (rad/s), lightly smoothed: what the steering follows. */
+  private yawFast = 0;
   /** The last raw fix's place and time: a speed only counts when the position really moves with it. */
   private rawFix: { p: LngLat; t: number } | null = null;
   /** 0..1: the lead arrow fades in on the map and out for a scene (never pops). */
   private leadFade = 0;
   /** The car's size factor this frame (scale x zoom), for things laid out in metres in its frame. */
   private carScaleNow = 1;
+  /** An open door shown on the driving car (no scene): the 6 door flags, or null (they close). */
+  glanceDoors: number[] | null = null;
   /** The route's flowing chevrons (routeArrows.ts). */
   readonly arrows = new RouteArrows();
   private pulseAt = -1e9;
@@ -352,7 +356,16 @@ export class AstraCarLayer implements CustomLayerInterface {
       // dead reckoning from the last fix, then glide the shown pose towards it
       const predicted = f.speed > 0.4 ? offset(f.p, f.heading, f.speed * since) : f.p;
       const k = 1 - Math.exp(-dt / 0.35);
-      this.pos = [this.pos[0] + (predicted[0] - this.pos[0]) * k, this.pos[1] + (predicted[1] - this.pos[1]) * k];
+      let mx = (predicted[0] - this.pos[0]) * k, my = (predicted[1] - this.pos[1]) * k;
+      if (f.speed > 0.4) {
+        // a moving car never rolls back: a fix that lands behind the shown car (GPS lag) only
+        // slows it down; the sideways part of the correction stays
+        const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);
+        const ex = mx * cosLat, h = (this.heading * Math.PI) / 180;
+        const along = ex * Math.sin(h) + my * Math.cos(h);
+        if (along < 0) { mx -= (along * Math.sin(h)) / cosLat; my -= along * Math.cos(h); }
+      }
+      this.pos = [this.pos[0] + mx, this.pos[1] + my];
       // the heading the fixes are turning towards, carried on at their rate (a bend is one
       // smooth turn, not a step a second)
       const aim = f.heading + this.fixYawRate * Math.min(1.2, since);
@@ -364,6 +377,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     // Evidence deadband: ignore tiny sub-noise yaw jitters on straight roads
     const rate = Math.abs(rawRate) < 0.045 ? 0 : rawRate;
     this.yawRate += (rate - this.yawRate) * (1 - Math.exp(-dt / 0.25));
+    this.yawFast += (rawRate - this.yawFast) * (1 - Math.exp(-dt / 0.1));
     this.speed += (f.speed - this.speed) * (1 - Math.exp(-dt / 0.4));
     const accel = (this.speed - this.prevSpeed) / dt;
     this.prevSpeed = this.speed;
@@ -373,18 +387,15 @@ export class AstraCarLayer implements CustomLayerInterface {
     // the rig's + steer is left, like the CAN angle; a clockwise heading change is a right turn
     let steerTarget: number;
     if (this.inputs.steerDeg != null) steerTarget = (this.inputs.steerDeg * Math.PI) / 180;
-    else if (this.onTrack && this.track && this.speed > 0.4) {
-      // on the route: the wheels follow the road's own bend just ahead of the front axle (the
-      // curvature over 6 m), as a driver turns in before the car does; not the GPS's yaw noise
-      const r = this.track, m = this.trackM + 1.5;
-      const b0 = bearingDeg(r.at(m - 4).p, r.at(m + 1).p);
-      const b1 = bearingDeg(r.at(m + 1).p, r.at(m + 6).p);
-      const kappa = (angleDiff(b0, b1) * Math.PI) / 180 / 5;
-      steerTarget = -Math.atan(WHEELBASE * kappa * 1.25);
-    } else if (this.speed > 0.8) steerTarget = -Math.atan((WHEELBASE * 1.6 * this.yawRate) / this.speed);
+    else if (this.speed > 0.6) {
+      // the wheels turned as far as the body is turning right now (a car's own geometry: the
+      // yaw rate times the wheelbase over the speed), so they are in while it goes round and
+      // straight again as it comes out; a little more than real, to be seen from the camera
+      steerTarget = -Math.atan((WHEELBASE * 1.35 * this.yawFast) / Math.max(1.5, this.speed));
+    }
     else steerTarget = this.steer; // standing still: the wheels stay where they were
     steerTarget = Math.max(-0.58, Math.min(0.58, steerTarget));
-    this.steer += (steerTarget - this.steer) * (1 - Math.exp(-dt / 0.22));
+    this.steer += (steerTarget - this.steer) * (1 - Math.exp(-dt / 0.12));
     this.spin += ((this.inputs.reverse ? -1 : 1) * this.speed * dt) / WHEEL_R;
     this.rig.setWheelMotion(this.spin, this.steer);
     // subtle cornering roll so bends feel alive in both GPS and CAN steering
@@ -416,6 +427,7 @@ export class AstraCarLayer implements CustomLayerInterface {
       this.stepMapScene(now);
       return;
     }
+    this.engine?.stepDoors(dt * 1000, this.glanceDoors);
     const ignitionOn = this.inputs.ignition !== false;
     const hl = ignitionOn ? Math.max(this.inputs.headlights, this.inputs.fogFront ? 0.88 : 0) : 0;
     const tl = !ignitionOn || hl <= 0.01
@@ -480,8 +492,11 @@ export class AstraCarLayer implements CustomLayerInterface {
       this.trackM = r.project(this.pos, Math.max(0, fixM - 80));
       this.onTrack = true;
     }
-    this.trackM += f.speed * dt;
-    this.trackM += (target - this.trackM) * (1 - Math.exp(-dt / 0.9));
+    // never backwards: ahead of the fixes (GPS lag) the car eases off instead of rolling back
+    const ahead = this.trackM - target;
+    const ease = ahead > 0 ? Math.max(0.25, 1 - ahead / 25) : 1;
+    this.trackM += f.speed * dt * ease;
+    if (ahead < 0) this.trackM += -ahead * (1 - Math.exp(-dt / 0.9));
     this.trackM = Math.max(0, Math.min(r.length, this.trackM));
     // the corner cut a little: the middle of a chord of 8 m, as a car takes a bend
     const a = r.at(this.trackM - 4).p, b = r.at(this.trackM + 4).p;

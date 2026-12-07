@@ -312,6 +312,14 @@ function addOwnLayers(): void {
   // the next turn, drawn on the road: a white arrow along the route through the corner, with a
   // black edge and an arrowhead where the turn ends (filled from updateGuidance, 400 m before it)
   map.addSource('route-turn', { type: 'geojson', data: emptyFc(), tolerance: 0, maxzoom: 20 });
+  // where the road goes on but the route does not (straight on past a turn): a dark grey arrow,
+  // there to be seen as "not this way" on a wide junction, never mistaken for the route
+  map.addSource('route-ghost', { type: 'geojson', data: emptyFc(), tolerance: 0, maxzoom: 20 });
+  map.addLayer({ id: 'route-ghost', type: 'line', source: 'route-ghost', filter: ['==', ['geometry-type'], 'LineString'],
+    layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    paint: { 'line-color': '#2e2e2e', 'line-width': metres(2.2, 2.5), 'line-opacity': 0.9 } }, beforeLabels);
+  map.addLayer({ id: 'route-ghost-head', type: 'fill', source: 'route-ghost', filter: ['==', ['geometry-type'], 'Polygon'],
+    paint: { 'fill-color': '#2e2e2e', 'fill-opacity': 0.9, 'fill-antialias': true } }, beforeLabels);
   map.addLayer({ id: 'route-turn-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
     paint: { 'line-color': '#000000', 'line-width': metres(3.8, 5), 'line-opacity': 0.9 } }, beforeLabels);
@@ -381,6 +389,8 @@ function addOwnLayers(): void {
 
   // the veil: fades the map to black around the car (the car layer draws over it) for a scene
   map.addLayer({ id: 'veil', type: 'background', paint: { 'background-color': '#000000', 'background-opacity': 0 } });
+  // the distance fog in the map, under the car: it never covers the car or a scene
+  map.addLayer(fogLayer);
   map.addLayer(car);
 }
 
@@ -626,11 +636,13 @@ function followCamera(dt: number): void {
   const outK = mini ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
   // the circle tilts as far as the full map: the car low in it, the road ahead filling it
   const pitchTarget = mini ? prefs.pitch - 4 : (stopped ? prefs.pitch - 6 : prefs.pitch) * (1 - outK) + 30 * outK;
-  padFrac += ((mini ? 0.34 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.6));
+  // during a glance the car comes up towards the middle, so its side is in full view
+  const glancing = glanceTarget !== 0 || Math.abs(glanceYaw) > 2;
+  padFrac += ((mini ? 0.34 : glancing ? 0.3 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.8));
   camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
   camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.9));
   // a glance (an open door or belt while driving) turns the camera a little towards that side
-  glanceYaw += (glanceTarget - glanceYaw) * (1 - Math.exp(-dt / 0.7));
+  glanceYaw += (glanceTarget - glanceYaw) * (1 - Math.exp(-dt / 0.9));
   camBearing = (camBearing + angleDiff(camBearing, car.heading + glanceYaw) * (1 - Math.exp(-dt / 0.55)) + 360) % 360;
   // the car sits low on the screen (the map's focal point is pushed down with padding), and the
   // camera looks a little further ahead the faster it goes
@@ -662,26 +674,72 @@ function setView(next: View): void {
 // is loaded. A gradient over the map (under the cards), from 150 m ahead (clear) to 330 m (gone),
 // moved with the camera every frame; zoomed out it moves off the top of the screen.
 
-const fogEl = () => document.getElementById('fog') as HTMLDivElement | null;
-let fogKey = '';
+/**
+ * Fog: far streets fade into the night instead of ending at what is loaded. Drawn by the map as a
+ * layer under the car (the car is always on top), a gradient from 70 m ahead (clear) to 260 m
+ * (night colour), measured along the view every frame. In a scene it fades away (1/2 s): the
+ * scene's camera looks anywhere, the fog would cut its picture in half.
+ */
+const fog = { yFar: 0, yNear: 0, ok: false, rgb: [0, 0, 0] as number[], k: 1 };
+const FOG_VS = `attribute vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
+const FOG_FS = `precision mediump float;
+uniform vec2 uY; uniform float uH; uniform vec3 uColor; uniform float uK;
+void main() {
+  float y = uH - gl_FragCoord.y; // pixels from the top
+  float t = clamp((y - uY.x) / max(1.0, uY.y - uY.x), 0.0, 1.0);
+  float a = (1.0 - smoothstep(0.0, 1.0, t)) * uK;
+  gl_FragColor = vec4(uColor * a, a);
+}`;
+let fogProg: WebGLProgram | null = null;
+let fogBuf: WebGLBuffer | null = null;
+const fogLayer: maplibregl.CustomLayerInterface = {
+  id: 'astra-fog', type: 'custom', renderingMode: '2d',
+  onAdd(_m, gl) {
+    const sh = (type: number, src: string) => { const x = gl.createShader(type)!; gl.shaderSource(x, src); gl.compileShader(x); return x; };
+    const p = gl.createProgram()!;
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, FOG_VS));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FOG_FS));
+    gl.linkProgram(p);
+    fogProg = p;
+    fogBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, fogBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  },
+  render(gl) {
+    if (!fogProg || !fog.ok || fog.k < 0.003) return;
+    const ratio = gl.drawingBufferHeight / Math.max(1, map.getContainer().clientHeight);
+    gl.useProgram(fogProg);
+    gl.bindBuffer(gl.ARRAY_BUFFER, fogBuf);
+    const loc = gl.getAttribLocation(fogProg, 'aPos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform2f(gl.getUniformLocation(fogProg, 'uY'), fog.yFar * ratio, fog.yNear * ratio);
+    gl.uniform1f(gl.getUniformLocation(fogProg, 'uH'), gl.drawingBufferHeight);
+    gl.uniform3f(gl.getUniformLocation(fogProg, 'uColor'), fog.rgb[0] / 255, fog.rgb[1] / 255, fog.rgb[2] / 255);
+    gl.uniform1f(gl.getUniformLocation(fogProg, 'uK'), fog.k);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.STENCIL_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  },
+};
+let fogLast = 0;
 function updateFog(): void {
-  const el = fogEl();
-  if (!el || !map || !car.pos) return;
+  if (!map || !car.pos) return;
+  const now = performance.now();
+  const dt = fogLast ? Math.min(0.1, (now - fogLast) / 1000) : 1 / 60;
+  fogLast = now;
+  fog.k += ((car.studioMode ? 0 : 1) - fog.k) * (1 - Math.exp(-dt / 0.25));
   const s = Math.min(16, Math.max(1, 2 ** (20.5 - map.getZoom())));
   const b = map.getBearing();
   const centre = map.getCenter().toArray() as LngLat;
   const yNear = map.project(offset(centre, b, 70 * s) as any).y;
   const yFar = map.project(offset(centre, b, 260 * s) as any).y;
   const hex = AMBIENT_LOOK[ambient ?? 'night'].bg;
-  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',');
-  const bg = `rgba(${rgb},1)`, clear = `rgba(${rgb},0)`;
-  const ok = Number.isFinite(yNear) && Number.isFinite(yFar) && yFar < yNear && yNear > 0;
-  const key = ok ? `${Math.round(yFar)}|${Math.round(yNear)}|${bg}` : 'off';
-  if (key === fogKey) return;
-  fogKey = key;
-  el.style.background = ok
-    ? `linear-gradient(to bottom, ${bg} 0px, ${bg} ${Math.max(0, Math.round(yFar))}px, rgba(${rgb},0.55) ${Math.round(yFar + (yNear - yFar) * 0.3)}px, ${clear} ${Math.round(yNear)}px)`
-    : 'none';
+  fog.rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  fog.ok = Number.isFinite(yNear) && Number.isFinite(yFar) && yFar < yNear && yNear > 0;
+  fog.yFar = yFar; fog.yNear = yNear;
 }
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -961,6 +1019,7 @@ let turnArrowShown = -1;
 const TURN_ARROW_LAYERS: [string, string, number][] = [
   ['route-turn-casing', 'line-opacity', 1], ['route-turn-head-casing', 'line-opacity', 1],
   ['route-turn', 'line-opacity', 1], ['route-turn-head', 'fill-opacity', 1],
+  ['route-ghost', 'line-opacity', 1], ['route-ghost-head', 'fill-opacity', 1],
 ];
 let turnArrowBase: number[] | null = null;
 /** Per frame: the turn arrow's opacity towards in or out (0.35 s), the paint set only when it changes. */
@@ -973,7 +1032,10 @@ function fadeTurnArrow(dt: number): void {
   turnArrowFade += (turnArrowWant - turnArrowFade) * (1 - Math.exp(-dt / 0.35));
   if (turnArrowWant === 0 && turnArrowFade < 0.01) {
     turnArrowFade = 0;
-    if (turnArrowShown !== 0) (map.getSource('route-turn') as GeoJSONSource | undefined)?.setData(emptyFc());
+    if (turnArrowShown !== 0) {
+      (map.getSource('route-turn') as GeoJSONSource | undefined)?.setData(emptyFc());
+      (map.getSource('route-ghost') as GeoJSONSource | undefined)?.setData(emptyFc());
+    }
   }
   const q = Math.round(turnArrowFade * 50) / 50;
   if (q === turnArrowShown) return;
@@ -1005,6 +1067,19 @@ function showTurnArrow(atM: number | null): void {
     { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts } },
     { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[l, tip, r, l]] } },
   ] });
+  // straight on, where the route turns off: dark grey, a little shorter and narrower
+  const ghost = map.getSource('route-ghost') as GeoJSONSource | undefined;
+  const bIn = bearingDeg(route.at(Math.max(0, atM - 20)).p, route.at(Math.max(0, atM - 6)).p);
+  const bOut = bearingDeg(route.at(atM + 6).p, route.at(Math.min(route.length, atM + 20)).p);
+  if (ghost && Math.abs(angleDiff(bIn, bOut)) > 25) {
+    const g0 = route.at(Math.max(0, atM - 4)).p;
+    const gBase = offset(g0, bIn, 13);
+    const gTip = offset(gBase, bIn, 4.5);
+    ghost.setData({ type: 'FeatureCollection', features: [
+      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [offset(g0, bIn, 3), gBase] } },
+      { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[offset(gBase, bIn - 90, 2.4), gTip, offset(gBase, bIn + 90, 2.4), offset(gBase, bIn - 90, 2.4)]] } },
+    ] });
+  } else ghost?.setData(emptyFc());
 }
 
 function arrive(): void {
@@ -1371,8 +1446,9 @@ function setEmergency(active: boolean, side: 'left' | 'right' = 'right', text = 
   emergency.visible = active;
   emergencySide = side;
   // its scene: the red and blue light sweeping past on the road, the lane to keep free
-  if (active && !car.studioMode && sceneWanted.mode === 'nav_drive') { emergencyScene = true; setScene('emergency'); }
-  else if (!active && emergencyScene) { emergencyScene = false; if (sceneWanted.mode === 'emergency') setScene('nav_drive'); }
+  // on the map while driving: the arrows on the road beside the car, the camera stays on the
+  // road (a scene would take the driver's eyes off where to go). A scene left over goes.
+  if (!active && emergencyScene) { emergencyScene = false; if (sceneWanted.mode === 'emergency') setScene('nav_drive'); }
   const banner = document.getElementById('emergency')!;
   banner.style.display = active ? 'flex' : 'none';
   banner.querySelector('span')!.textContent = text || (side === 'right' ? 'Hulpdienst nadert: ga naar rechts' : 'Hulpdienst nadert: ga naar links');
@@ -1394,7 +1470,12 @@ let glanceTarget = 0;
 let glanceUntil = 0;
 let glanceKey = '';
 let sceneCheckAt = 0;
-function driving(): boolean { return car.speed > 2.2; }
+/** Driving, with a margin: it flips at 2.5 m/s going up and 0.8 m/s coming down (no back and forth). */
+let drivingNow = false;
+function driving(): boolean {
+  drivingNow = drivingNow ? car.speed > 0.8 : car.speed > 2.5;
+  return drivingNow;
+}
 function glanceAt(mode: string, args: Record<string, unknown> | undefined): void {
   const key = mode + JSON.stringify(args ?? {});
   if (key === glanceKey) return;
@@ -1404,21 +1485,25 @@ function glanceAt(mode: string, args: Record<string, unknown> | undefined): void
   const left = !!(doors[0] || doors[2] || seats[0] || seats[2]);
   const right = !!(doors[1] || doors[3] || seats[1] || seats[3]);
   // the camera goes round to the side that is open (to its left: the bearing turns right)
-  glanceTarget = left && !right ? 38 : right && !left ? -38 : 0;
-  glanceUntil = performance.now() + 2800;
-  const what = mode === 'deuren'
-    ? (doors[4] ? 'Motorkap open' : doors[5] ? 'Achterklep open' : 'Portier open')
-    : 'Gordel los';
-  toast(what);
+  glanceTarget = left && !right ? 34 : right && !left ? -34 : 0;
+  glanceUntil = performance.now() + 3200;
+  // the door itself opens on the car (its glow with it); a belt shows as the turn alone
+  car.glanceDoors = mode === 'deuren' && doors.some((d) => d) ? doors.map((d) => (d ? 1 : 0)) : null;
 }
 function stepGlance(now: number, _dt: number): void {
   if (glanceTarget !== 0 && now > glanceUntil) glanceTarget = 0;
+  // the door shuts on the car once nothing asks for it any more
+  if (car.glanceDoors && (sceneWanted.mode !== 'deuren' || car.studioMode)) car.glanceDoors = null;
   // a scene that waited for the car to stop, or a scene to leave because the car drives off
   if (now - sceneCheckAt < 400 || sceneBusy) return;
   sceneCheckAt = now;
   const shown = car.studioMode ?? 'nav_drive';
   if (GLANCE_MODES.has(sceneWanted.mode) ? (driving() ? shown !== 'nav_drive' : shown !== sceneWanted.mode) : false) void runScenes();
   if (!GLANCE_MODES.has(sceneWanted.mode)) glanceKey = '';
+  else if (sceneWanted.mode === 'deuren' && !car.studioMode && driving()) {
+    const d = sceneWanted.args?.doors;
+    if (Array.isArray(d)) car.glanceDoors = d.map((x) => (Number(x) ? 1 : 0));
+  }
 }
 let sceneBusy = false;
 
@@ -1487,7 +1572,8 @@ async function runScenes(): Promise<void> {
         if (car.studioMode) car.updateStudio(want.args); // same scene, new data: the camera keeps moving
         break;
       }
-      const d = prefs.transitionMs;
+      // engine off: a slow glide round to the front while the lights go out
+      const d = want.mode === 'shutdown' ? Math.max(prefs.transitionMs, 3000) : prefs.transitionMs;
       if (want.mode === 'nav_drive') {
         // the scene camera flies back to the chase camera, the map's camera with it
         setView('follow');

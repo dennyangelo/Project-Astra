@@ -172,6 +172,8 @@ export interface AstraStageEngine {
    * drawing the studio. The caller draws the rig with the map and follows [studioCamera].
    */
   stepScene: (dtMs: number) => void;
+  /** Doors opened (or closing) on the map car outside a scene; null closes them. */
+  stepDoors: (dtMs: number, doors: unknown[] | null) => void;
   /** Where the scene's camera looks (its target), in the rig's frame. */
   getCameraTarget: () => THREE.Vector3;
   /** Renders studioScene with camera director & optional motion blur pass */
@@ -260,9 +262,11 @@ const STUDIO_POSES: Record<string, CameraPoseConfig> = {
     portraitScale: 0.76,
     portraitTargetYShift: -0.14,
   },
+  // engine off: in front of the car, a little to the driver's side and low, the face of the car
+  // with its lights going out
   shutdown: {
-    pos: [-3.65, 1.34, 3.95],
-    target: [-0.04, 0.54, 0.22],
+    pos: [-1.35, 1.05, 5.6],
+    target: [0.0, 0.56, 0.9],
     fov: 35,
     portraitScale: 0.92,
     portraitTargetYShift: -0.24,
@@ -294,6 +298,11 @@ const PDC_CAMERA_ANGLES: Record<AnglePresetId, CameraPoseConfig> = {
   high: { pos: [0.08, 9.2, 2.2], target: [0, 0.18, 0], fov: 34 },
   hero: { pos: [4.55, 5.75, 4.35], target: [0, 0.25, 0.05], fov: 34 },
 };
+
+/** The parking sensors' views: from above for both ends, or looking down at the one end fitted (+z is the nose). */
+const PDC_VIEW_BOTH: CameraPoseConfig = { pos: [0.0, 10.5, -0.9], target: [0, 0.2, 0], fov: 38 };
+const PDC_VIEW_FRONT: CameraPoseConfig = { pos: [0.0, 6.0, 7.4], target: [0, 0.0, 2.5], fov: 38 };
+const PDC_VIEW_REAR: CameraPoseConfig = { pos: [0.0, 6.0, -7.4], target: [0, 0.0, -2.5], fov: 38 };
 
 const REARCAM_CAMERAS: CameraPoseConfig[] = [
   { pos: [0.0, 0.78, -1.6], target: [0.0, -0.52, -4.25], fov: 66, lockOrigin: true },
@@ -857,6 +866,10 @@ export function createAstraStageEngine(
   let glowPhase = 0;
   let musicPhase = 0;
   let cabinRevealAlpha = 0;
+  /** The lights as shown, eased towards what they should be. */
+  const lightNow = { hl: 0.9, tl: 0.8, brk: 0, led: 0 };
+  /** Doors opened on the map while driving (no scene): the door loop runs from stepDoors. */
+  let mapDoorsOpen = false;
 
   const frontChannels = createDampedEndChannels(state.pdc.front);
   const rearChannels = createDampedEndChannels(state.pdc.rear);
@@ -977,7 +990,10 @@ export function createAstraStageEngine(
       return computeAspectAwarePose(cfg, aspect, outPos, outTarget);
     }
     if (m === 'signaal' || m === 'pdc') {
-      const cfg = PDC_CAMERA_ANGLES[prefs.angle] || PDC_CAMERA_ANGLES.hero;
+      // what the car has decides the view: sensors front and rear seen from straight above (both
+      // ends at once), one end from above that end
+      const f = state.pdc.frontFitted, r = state.pdc.rearFitted;
+      const cfg = f && r ? PDC_VIEW_BOTH : f ? PDC_VIEW_FRONT : r ? PDC_VIEW_REAR : (PDC_CAMERA_ANGLES[prefs.angle] || PDC_CAMERA_ANGLES.hero);
       return computeAspectAwarePose(cfg, aspect, outPos, outTarget);
     }
     if (m === 'rearcam') {
@@ -1201,8 +1217,9 @@ export function createAstraStageEngine(
     const tl = isShutdown
       ? 0
       : Math.min(1, (hl > 0.3 ? 0.82 : 0.45) + beatPulse * 0.35);
-    const brk =
-      state.brake || (isStoplight && !state.stoplightGreen) ? 1.0 : 0.0;
+    const brk = isShutdown
+      ? 0
+      : state.brake || (isStoplight && !state.stoplightGreen) ? 1.0 : 0.0;
 
     const blinker = evalTurnSignalPulse(elapsedSec);
     let turnLeft = 0;
@@ -1218,17 +1235,25 @@ export function createAstraStageEngine(
       turnRight = blinker;
     }
 
+    // every light fades instead of switching (the engine going off: ~1.5 s down, the
+    // interior last); the blinkers keep their own pulse
+    const fade = isShutdown ? 1.6 : 14;
+    const ledGoal = state.interiorLeds && !isShutdown
+      ? Math.min(1, 0.88 + beatPulse * 0.25)
+      : isShutdown && state.interiorLeds
+        ? 0.08
+        : 0;
+    lightNow.hl = THREE.MathUtils.damp(lightNow.hl, hl, fade, dt);
+    lightNow.tl = THREE.MathUtils.damp(lightNow.tl, tl, fade, dt);
+    lightNow.brk = THREE.MathUtils.damp(lightNow.brk, brk, isShutdown ? fade : 18, dt);
+    lightNow.led = THREE.MathUtils.damp(lightNow.led, ledGoal, isShutdown ? 1.0 : 10, dt);
     station.setVehicleLights({
-      headlights: hl,
-      taillights: tl,
-      brakeLights: brk,
-      turnLeft,
-      turnRight,
-      interiorLeds: state.interiorLeds && !isShutdown
-        ? Math.min(1, 0.88 + beatPulse * 0.25)
-        : isShutdown && state.interiorLeds
-          ? 0.08
-          : 0,
+      headlights: lightNow.hl,
+      taillights: lightNow.tl,
+      brakeLights: lightNow.brk,
+      turnLeft: isShutdown ? 0 : turnLeft,
+      turnRight: isShutdown ? 0 : turnRight,
+      interiorLeds: lightNow.led,
     });
 
     if (mapMarker.visible) {
@@ -1269,44 +1294,7 @@ export function createAstraStageEngine(
       }
       glowPhase += (3 * dt) / loopDur;
       // every frame, also outside the door scene: an open door swings shut at its own pace
-      for (let i = 0; i < _doorKeys.length; i++) {
-        const id = _doorKeys[i];
-        const part = station.parts[id];
-        const goal = isDoor && state.doors[id] ? 1 : 0;
-        if (goal === 0 && part.currentProgress < 0.0005) {
-          if (part.currentProgress !== 0) {
-            part.currentProgress = 0;
-            if (part.axis === 'x') part.pivot.rotation.x = part.closedAngle;
-            else part.pivot.rotation.y = part.closedAngle;
-            part.glow.setIntensity(0);
-          }
-          continue;
-        }
-        part.currentProgress = THREE.MathUtils.damp(
-          part.currentProgress,
-          goal,
-          5.4,
-          dt
-        );
-        const angle = THREE.MathUtils.lerp(
-          part.closedAngle,
-          part.openAngle,
-          part.currentProgress
-        );
-        if (part.axis === 'x') part.pivot.rotation.x = angle;
-        else part.pivot.rotation.y = angle;
-        const glowStr = THREE.MathUtils.smoothstep(
-          part.currentProgress,
-          0.04,
-          0.55
-        );
-        part.glow.setIntensity(glowStr);
-        part.glow.setPhase(glowPhase);
-        const showGlow = activeLod !== 'map' && glowStr > 0.01;
-        part.glow.coreMaterial.visible = showGlow;
-        part.glow.haloMaterial.visible = showGlow;
-        part.glow.panelAuraMaterial.visible = showGlow;
-      }
+      animateDoors(dt, isDoor);
     }
 
     // Smoothly return turntable Y to 0 when leaving spinning modes (no cut/pop between deuren -> gordels/shutdown)
@@ -1363,18 +1351,13 @@ export function createAstraStageEngine(
       frontEndVis = THREE.MathUtils.damp(frontEndVis, state.pdc.frontFitted ? 1 : 0, 4, dt);
       rearEndVis = THREE.MathUtils.damp(rearEndVis, state.pdc.rearFitted ? 1 : 0, 4, dt);
       if (activeMode === 'pdc' || activeMode === 'signaal') {
+        // the car keeps still (the view shows the sensors' end), only a breath of a sway: the
+        // distance is what the driver reads, nothing turning to follow
         const tt = station.turntable;
-        if (state.pdc.frontFitted && state.pdc.rearFitted) {
-          // sensors all round: a slow turn, both ends come by
-          tt.rotation.y = (tt.rotation.y + ((Math.PI * 2) / 26.0) * dt) % (Math.PI * 2);
-        } else {
-          // one end only: the car turned to show that end and kept there, swaying a little
-          const base = state.pdc.rearFitted && !state.pdc.frontFitted ? Math.PI : 0;
-          const goal = base + 0.07 * Math.sin(pdcPhase * 0.35);
-          const cur = tt.rotation.y;
-          const diff = Math.atan2(Math.sin(goal - cur), Math.cos(goal - cur));
-          tt.rotation.y = cur + diff * (1 - Math.exp(-2.2 * dt));
-        }
+        const goal = 0.025 * Math.sin(pdcPhase * 0.3);
+        const cur = tt.rotation.y;
+        const diff = Math.atan2(Math.sin(goal - cur), Math.cos(goal - cur));
+        tt.rotation.y = cur + diff * (1 - Math.exp(-2.0 * dt));
       }
       pdcPhase += 1.2 * dt;
       dampEndChannels(frontChannels, state.pdc.front, 9.5, dt);
@@ -1425,6 +1408,25 @@ export function createAstraStageEngine(
     }
   }
 
+  /**
+   * A camera move never goes through the car: the straight path from one side to the other is
+   * pushed out onto a shell around the body (an ellipsoid a little bigger than the car), so it
+   * swings round the car instead. A move that starts or ends closer in (the rear camera, the
+   * cabin) may come that close, no closer.
+   */
+  function carShellNorm(v: THREE.Vector3): number {
+    const x = v.x / 1.95, y = (v.y - 0.7) / 1.7, z = v.z / 3.35;
+    return Math.sqrt(x * x + y * y + z * z);
+  }
+  function keepOutsideCar(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) {
+    const need = Math.min(1, carShellNorm(a), carShellNorm(b));
+    const n = carShellNorm(p);
+    if (n >= need || n < 1e-4) return;
+    const k = need / n;
+    p.set(p.x * k, 0.7 + (p.y - 0.7) * k, p.z * k);
+    if (p.y < 0.25) p.y = 0.25;
+  }
+
   function updateStudioCamera(dt: number) {
     if (cameraHandedOver) return;
     if (splineActive) {
@@ -1455,6 +1457,8 @@ export function createAstraStageEngine(
         (dh00 * splineStartPos.y + dh10 * splineStartPosVel.y + dh01 * splineEndPos.y) * invDur,
         (dh00 * splineStartPos.z + dh10 * splineStartPosVel.z + dh01 * splineEndPos.z) * invDur
       );
+
+      keepOutsideCar(camPos, splineStartPos, splineEndPos);
 
       camTarget.set(
         h00 * splineStartTarget.x + h10 * splineStartTargetVel.x + h01 * splineEndTarget.x,
@@ -1543,6 +1547,60 @@ export function createAstraStageEngine(
     }
   }
 
+  /** The doors towards open or shut (their glow with them), from wherever they are. */
+  function animateDoors(dt: number, isDoor: boolean) {
+    for (let i = 0; i < _doorKeys.length; i++) {
+      const id = _doorKeys[i];
+      const part = station.parts[id];
+      const goal = (isDoor || mapDoorsOpen) && state.doors[id] ? 1 : 0;
+      if (goal === 0 && part.currentProgress < 0.0005) {
+        if (part.currentProgress !== 0) {
+          part.currentProgress = 0;
+          if (part.axis === 'x') part.pivot.rotation.x = part.closedAngle;
+          else part.pivot.rotation.y = part.closedAngle;
+          part.glow.setIntensity(0);
+        }
+        continue;
+      }
+      part.currentProgress = THREE.MathUtils.damp(
+        part.currentProgress,
+        goal,
+        5.4,
+        dt
+      );
+      const angle = THREE.MathUtils.lerp(
+        part.closedAngle,
+        part.openAngle,
+        part.currentProgress
+      );
+      if (part.axis === 'x') part.pivot.rotation.x = angle;
+      else part.pivot.rotation.y = angle;
+      const glowStr = THREE.MathUtils.smoothstep(
+        part.currentProgress,
+        0.04,
+        0.55
+      );
+      part.glow.setIntensity(glowStr);
+      part.glow.setPhase(glowPhase);
+      const showGlow = activeLod !== 'map' && glowStr > 0.01;
+      part.glow.coreMaterial.visible = showGlow;
+      part.glow.haloMaterial.visible = showGlow;
+      part.glow.panelAuraMaterial.visible = showGlow;
+    }
+  }
+
+  /**
+   * Doors on the map while driving (no scene): [doors] opens those (6 flags as setDoorsArray),
+   * null lets them swing shut. Call every frame while any is open or closing.
+   */
+  function stepDoors(dtMs: number, doors: unknown[] | null) {
+    const dt = Math.min(0.05, Math.max(0.0005, dtMs / 1000));
+    mapDoorsOpen = !!doors;
+    if (doors) setDoorsArray(doors);
+    glowPhase += dt * 0.25;
+    animateDoors(dt, false);
+  }
+
   function stepScene(dtMs: number) {
     update(dtMs);
     updateStudioCamera(Math.min(0.05, Math.max(0.0005, dtMs / 1000)));
@@ -1627,8 +1685,13 @@ export function createAstraStageEngine(
       right: toPdcLevel(arr[5]),
     };
     state.pdc.sidesActive = Boolean(Number(arr[6]));
-    if (arr[7] !== undefined) state.pdc.frontFitted = Boolean(Number(arr[7]));
-    if (arr[8] !== undefined) state.pdc.rearFitted = Boolean(Number(arr[8]));
+    const wasF = state.pdc.frontFitted, wasR = state.pdc.rearFitted;
+    if (arr[7] !== undefined && arr[7] !== null) state.pdc.frontFitted = Boolean(Number(arr[7]));
+    if (arr[8] !== undefined && arr[8] !== null) state.pdc.rearFitted = Boolean(Number(arr[8]));
+    // other hardware while the sensors show: the camera moves to the new view (smoothly)
+    if ((wasF !== state.pdc.frontFitted || wasR !== state.pdc.rearFitted) && (activeMode === 'pdc' || activeMode === 'signaal')) {
+      startCameraTransition(1100, false);
+    }
   }
 
   function setRearCamArray(arr: unknown[], snapSteer = false) {
@@ -1815,6 +1878,7 @@ export function createAstraStageEngine(
     quality,
     update,
     stepScene,
+    stepDoors,
     getCameraTarget: () => camTarget,
     renderStudio,
     mode,

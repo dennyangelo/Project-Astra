@@ -80,7 +80,6 @@ internal fun RemoteModalsCard(modifier: Modifier = Modifier) {
         4 to "Idle",
         5 to "Stoplicht",
         6 to "Hulpdienst",
-        7 to "Knippers",
         8 to "Kaart"
     )
 

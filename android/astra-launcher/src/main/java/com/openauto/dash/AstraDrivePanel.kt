@@ -644,7 +644,11 @@ internal object AstraDrive {
             val car = combine(reversingFlow(), bus.value(K.RADAR), bus.value(K.STEERING_ANGLE), bus.value(K.SPEED)) { r, radar, wheel, speed ->
                 CarScene(r == true, radar as? Radar, wheel as? Double, (speed as? Number)?.toDouble())
             }.distinctUntilChanged()
-            combine(DoorAlertOverlay.alert, BeltAlertOverlay.forScene, ignitionFlow(), _scenes, _test) { doors, belt, ignition, scenes, test ->
+            // the open belts as the scene's seats: the ones picked in a test (Astra Link), else the driver's
+            val belts = BeltAlertOverlay.forScene.combine(Modal3DHost.beltTestSeats) { on, seats ->
+                if (on) (seats ?: intArrayOf(1, 0, 0, 0, 0)).toList() else null
+            }
+            combine(DoorAlertOverlay.alert, belts, ignitionFlow(), _scenes, _test) { doors, belt, ignition, scenes, test ->
                 listOf(doors, belt, ignition, scenes, test)
             }.combine(car) { a, c ->
                 @Suppress("UNCHECKED_CAST")
@@ -670,7 +674,7 @@ internal object AstraDrive {
                         val d = JSONArray(listOf(b(doors.frontLeft), b(doors.frontRight), b(doors.rearLeft), b(doors.rearRight), b(doors.bonnet), b(doors.tailgate)))
                         "AstraDrive.scene('deuren',${JSONObject.quote(JSONObject().put("doors", d).toString())})"
                     }
-                    a[1] == true -> "AstraDrive.scene('gordels',${JSONObject.quote(JSONObject().put("seats", JSONArray(listOf(1, 0, 0, 0, 0))).toString())})"
+                    a[1] is List<*> -> "AstraDrive.scene('gordels',${JSONObject.quote(JSONObject().put("seats", JSONArray(a[1] as List<*>)).toString())})"
                     (hw.front || hw.rear) && c.radar?.active == true && (c.speed ?: 0.0) < PDC_MAX_KMH ->
                         "AstraDrive.scene('pdc',${JSONObject.quote(JSONObject().put("pdc", JSONArray(pdcZones(c.radar) + hw.ends)).toString())})"
                     else -> "AstraDrive.scene('nav_drive')"

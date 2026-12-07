@@ -128,7 +128,7 @@ internal object Astra3DStage {
             }
             Mode.PDC -> {
                 val a = padArgs(args, 7)
-                "window.__setPdc(${a[0]},${a[1]},${a[2]},${a[3]},${a[4]},${a[5]},${a[6]})"
+                "window.__setPdc(${a.joinToString(",")})"
             }
             Mode.REARCAM -> {
                 val a = padArgs(args, 13)
@@ -142,8 +142,12 @@ internal object Astra3DStage {
 
         fun buildStyleCall(styleJson: String): String = "window.__setStyle($styleJson)"
 
+        /**
+         * [args] padded with zeros to [size]; anything past it (the parking "fitted" flags) is
+         * passed on as given, and left out when not given (the stage then keeps both ends).
+         */
         private fun padArgs(args: List<Int>, size: Int): IntArray =
-            IntArray(size) { i -> if (i < args.size) args[i] else 0 }
+            IntArray(maxOf(size, args.size)) { i -> if (i < args.size) args[i] else 0 }
 
         private fun formatIntArray(arr: IntArray): String =
             arr.joinToString(prefix = "[", postfix = "]", separator = ",")
