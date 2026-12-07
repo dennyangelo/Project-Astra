@@ -93,6 +93,9 @@ export interface StageBridgeState {
     front: PdcEndLevels;
     rear: PdcEndLevels;
     sidesActive: boolean;
+    /** Which ends the car has sensors on (an end without any shows nothing, not grey). */
+    frontFitted: boolean;
+    rearFitted: boolean;
   };
   /** Exterior lighting ('off' | 'drl' | 'low' | 'high' | 'auto') */
   headlightMode: HeadlightModeId;
@@ -609,6 +612,8 @@ export function createAstraStageEngine(
       front: { left: 'uit', center: 'uit', right: 'uit' },
       rear: { left: 'uit', center: 'uit', right: 'uit' },
       sidesActive: false,
+      frontFitted: true,
+      rearFitted: true,
     },
     headlightMode: 'auto',
     brake: false,
@@ -842,6 +847,8 @@ export function createAstraStageEngine(
   let elapsedSec = 0;
   let wheelSpinRad = 0;
   let smoothedSteerRad = 0;
+  /** The rear view's guide lines: steadier than the wheels (the bus sends the angle in steps). */
+  let guideSteerRad = 0;
   let smoothedSpeedMs = 0;
   let scrollMeters = 0;
   let emergencyPhase = 0;
@@ -854,6 +861,9 @@ export function createAstraStageEngine(
   const frontChannels = createDampedEndChannels(state.pdc.front);
   const rearChannels = createDampedEndChannels(state.pdc.rear);
   let sidesChannel = 0;
+  /** How much of each end's sensor fan shows: 0 for an end the car has no sensors on. */
+  let frontEndVis = 1;
+  let rearEndVis = 1;
 
   // C1-continuous Cubic Hermite Camera Director state
   const camPos = new THREE.Vector3(...STUDIO_POSES.showcase.pos);
@@ -1100,24 +1110,13 @@ export function createAstraStageEngine(
       activeMode === 'shutdown' ||
       activeMode === 'interieur';
 
+    // leaving the door or belt scene: the doors close and the belts fade out in the frame
+    // loop (update), from wherever they are; nothing snaps shut
     if (!isDoor) {
-      for (let i = 0; i < _doorKeys.length; i++) {
-        const id = _doorKeys[i];
-        state.doors[id] = false;
-        const part = station.parts[id];
-        part.currentProgress = 0;
-        if (part.axis === 'x') part.pivot.rotation.x = part.closedAngle;
-        else part.pivot.rotation.y = part.closedAngle;
-        part.glow.setIntensity(0);
-      }
+      for (let i = 0; i < _doorKeys.length; i++) state.doors[_doorKeys[i]] = false;
     }
     if (!isBelt) {
-      for (let i = 0; i < SEAT_ORDER.length; i++) {
-        const id = SEAT_ORDER[i];
-        state.seats[id] = false;
-        station.seatbelts.seats[id].currentAlert = 0;
-        station.seatbelts.updateSeat(id, 0, 0, 0);
-      }
+      for (let i = 0; i < SEAT_ORDER.length; i++) state.seats[SEAT_ORDER[i]] = false;
     }
 
     rearCam.setVisible(isRearCam);
@@ -1179,6 +1178,7 @@ export function createAstraStageEngine(
       THREE.MathUtils.clamp(state.steerDeg, -34, 34)
     );
     smoothedSteerRad = THREE.MathUtils.damp(smoothedSteerRad, targetSteerRad, 8.5, dt);
+    guideSteerRad = THREE.MathUtils.damp(guideSteerRad, smoothedSteerRad, 4.5, dt);
     station.setWheelMotion(wheelSpinRad, smoothedSteerRad);
 
     // 2. Lights + music bass pulse on taillights & footwell LEDs
@@ -1260,16 +1260,28 @@ export function createAstraStageEngine(
       activeMode === 'door' ||
       activeMode === 'deuren' ||
       activeMode === 'showcase';
-    if (isDoor) {
+    {
       const loopDur = activeMode === 'showcase' ? 14.0 : 12.0;
-      station.turntable.rotation.y =
-        (station.turntable.rotation.y + ((Math.PI * 2) / loopDur) * dt) %
-        (Math.PI * 2);
+      if (isDoor) {
+        station.turntable.rotation.y =
+          (station.turntable.rotation.y + ((Math.PI * 2) / loopDur) * dt) %
+          (Math.PI * 2);
+      }
       glowPhase += (3 * dt) / loopDur;
+      // every frame, also outside the door scene: an open door swings shut at its own pace
       for (let i = 0; i < _doorKeys.length; i++) {
         const id = _doorKeys[i];
         const part = station.parts[id];
-        const goal = state.doors[id] ? 1 : 0;
+        const goal = isDoor && state.doors[id] ? 1 : 0;
+        if (goal === 0 && part.currentProgress < 0.0005) {
+          if (part.currentProgress !== 0) {
+            part.currentProgress = 0;
+            if (part.axis === 'x') part.pivot.rotation.x = part.closedAngle;
+            else part.pivot.rotation.y = part.closedAngle;
+            part.glow.setIntensity(0);
+          }
+          continue;
+        }
         part.currentProgress = THREE.MathUtils.damp(
           part.currentProgress,
           goal,
@@ -1328,8 +1340,16 @@ export function createAstraStageEngine(
           hasAlert ? 1 : 0
         );
       }
-    } else if (activeMode === 'interieur') {
-      targetCabinReveal = 0.85;
+    } else {
+      // out of the belt scene: the seat alerts fade out instead of vanishing
+      for (let i = 0; i < SEAT_ORDER.length; i++) {
+        const id = SEAT_ORDER[i];
+        const item = station.seatbelts.seats[id];
+        if (item.currentAlert <= 0.001) continue;
+        item.currentAlert = THREE.MathUtils.damp(item.currentAlert, 0, 5.5, dt);
+        station.seatbelts.updateSeat(id, item.currentAlert < 0.002 ? 0 : item.currentAlert, seatPhase, 0);
+      }
+      if (activeMode === 'interieur') targetCabinReveal = 0.85;
     }
     cabinRevealAlpha = THREE.MathUtils.damp(cabinRevealAlpha, targetCabinReveal, 6.0, dt);
     station.setCabinReveal(cabinRevealAlpha);
@@ -1340,10 +1360,21 @@ export function createAstraStageEngine(
       activeMode === 'signaal' ||
       activeMode === 'rearcam'
     ) {
+      frontEndVis = THREE.MathUtils.damp(frontEndVis, state.pdc.frontFitted ? 1 : 0, 4, dt);
+      rearEndVis = THREE.MathUtils.damp(rearEndVis, state.pdc.rearFitted ? 1 : 0, 4, dt);
       if (activeMode === 'pdc' || activeMode === 'signaal') {
-        station.turntable.rotation.y =
-          (station.turntable.rotation.y + ((Math.PI * 2) / 14.0) * dt) %
-          (Math.PI * 2);
+        const tt = station.turntable;
+        if (state.pdc.frontFitted && state.pdc.rearFitted) {
+          // sensors all round: a slow turn, both ends come by
+          tt.rotation.y = (tt.rotation.y + ((Math.PI * 2) / 26.0) * dt) % (Math.PI * 2);
+        } else {
+          // one end only: the car turned to show that end and kept there, swaying a little
+          const base = state.pdc.rearFitted && !state.pdc.frontFitted ? Math.PI : 0;
+          const goal = base + 0.07 * Math.sin(pdcPhase * 0.35);
+          const cur = tt.rotation.y;
+          const diff = Math.atan2(Math.sin(goal - cur), Math.cos(goal - cur));
+          tt.rotation.y = cur + diff * (1 - Math.exp(-2.2 * dt));
+        }
       }
       pdcPhase += 1.2 * dt;
       dampEndChannels(frontChannels, state.pdc.front, 9.5, dt);
@@ -1354,11 +1385,11 @@ export function createAstraStageEngine(
         9.0,
         dt
       );
-      station.signals.update(frontChannels, rearChannels, sidesChannel, pdcPhase);
+      station.signals.update(frontChannels, rearChannels, sidesChannel, pdcPhase, frontEndVis, rearEndVis);
 
       if (activeMode === 'rearcam') {
         rearCam.update({
-          steeringDeg: THREE.MathUtils.radToDeg(smoothedSteerRad),
+          steeringDeg: THREE.MathUtils.radToDeg(guideSteerRad),
           mirrorHorizontal: state.rearCam.viewIdx === 0,
           showStaticGuides: state.rearCam.showStaticGuides,
           showBootLine: state.rearCam.showBootLine,
@@ -1596,6 +1627,8 @@ export function createAstraStageEngine(
       right: toPdcLevel(arr[5]),
     };
     state.pdc.sidesActive = Boolean(Number(arr[6]));
+    if (arr[7] !== undefined) state.pdc.frontFitted = Boolean(Number(arr[7]));
+    if (arr[8] !== undefined) state.pdc.rearFitted = Boolean(Number(arr[8]));
   }
 
   function setRearCamArray(arr: unknown[], snapSteer = false) {
@@ -1603,6 +1636,7 @@ export function createAstraStageEngine(
     state.steerDeg = THREE.MathUtils.clamp(steerTenths / 10, -34, 34);
     if (snapSteer) {
       smoothedSteerRad = THREE.MathUtils.degToRad(state.steerDeg);
+      guideSteerRad = smoothedSteerRad;
     }
     setPdcArray([
       arr[1] ?? 0,
@@ -1612,6 +1646,8 @@ export function createAstraStageEngine(
       arr[5] ?? 0,
       arr[6] ?? 0,
       arr[7] ?? 0,
+      arr[13],
+      arr[14],
     ]);
     state.rearCam.viewIdx = Number(arr[8] ?? 1);
     state.rearCam.showStaticGuides =
@@ -1672,6 +1708,11 @@ export function createAstraStageEngine(
       activeMode === 'rearcam'
     ) {
       syncChannelsToTarget();
+      // a missing end is not drawn at all on the way in (no grey fan fading out)
+      if (prevMode !== 'pdc' && prevMode !== 'signaal' && prevMode !== 'rearcam') {
+        frontEndVis = state.pdc.frontFitted ? 1 : 0;
+        rearEndVis = state.pdc.rearFitted ? 1 : 0;
+      }
     }
     const snap = opts?.snapCamera ?? false;
     const durationMs = opts?.durationMs ?? (snap ? 0 : 1600);

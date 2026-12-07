@@ -132,6 +132,12 @@ export class AstraCarLayer implements CustomLayerInterface {
   private onTrack = false;
   /** How fast the GPS heading turns (degrees/s), from the last two fixes: carried on between fixes. */
   private fixYawRate = 0;
+  /** The last raw fix's place and time: a speed only counts when the position really moves with it. */
+  private rawFix: { p: LngLat; t: number } | null = null;
+  /** 0..1: the lead arrow fades in on the map and out for a scene (never pops). */
+  private leadFade = 0;
+  /** The car's size factor this frame (scale x zoom), for things laid out in metres in its frame. */
+  private carScaleNow = 1;
   /** The route's flowing chevrons (routeArrows.ts). */
   readonly arrows = new RouteArrows();
   private pulseAt = -1e9;
@@ -254,7 +260,8 @@ export class AstraCarLayer implements CustomLayerInterface {
       const h0 = heading ?? 0;
       this.pos = p;
       this.heading = h0;
-      this.fix = { p, heading: h0, speed, t };
+      this.fix = { p, heading: h0, speed: 0, t };
+      this.rawFix = { p, t };
       return;
     }
     // Waze/Maps-style GPS hysteresis: require concrete movement (> 2.2 m or speed >= 1.2 m/s)
@@ -269,6 +276,16 @@ export class AstraCarLayer implements CustomLayerInterface {
     // how fast the heading turns between fixes: the car keeps turning at that rate until the next
     // fix instead of turning in a step once a second
     const fixDt = Math.max(0.3, (t - this.fix.t) / 1000);
+    // a speed without movement is not driving (an emulator's stale velocity, a GPS that reports
+    // speed while standing): the wheels only turn when the fixes really travel, at least 35 % of
+    // the way the speed says over the time since the last fix.
+    // Judged over at least 0.9 s, so repeated copies of one fix do not count as standing.
+    const raw = this.rawFix;
+    const rawDt = raw ? (t - raw.t) / 1000 : 0;
+    if (raw && rawDt >= 0.9) {
+      if (speed > 0.4 && distanceM(raw.p, p) < 0.35 * speed * Math.min(rawDt, 3)) speed = 0;
+      this.rawFix = { p, t };
+    } else if (raw && speed > 0.4 && this.fix.speed === 0 && distanceM(raw.p, p) < 0.5) speed = 0;
     const rate = speed > 2 ? angleDiff(this.fix.heading, h) / fixDt : 0;
     this.fixYawRate = Math.max(-40, Math.min(40, rate));
     this.fix = { p: effectiveP, heading: h, speed: hasEvidence ? speed : 0, t };
@@ -356,10 +373,18 @@ export class AstraCarLayer implements CustomLayerInterface {
     // the rig's + steer is left, like the CAN angle; a clockwise heading change is a right turn
     let steerTarget: number;
     if (this.inputs.steerDeg != null) steerTarget = (this.inputs.steerDeg * Math.PI) / 180;
-    else if (this.speed > 0.8) steerTarget = -Math.atan((WHEELBASE * 2.2 * this.yawRate) / this.speed);
+    else if (this.onTrack && this.track && this.speed > 0.4) {
+      // on the route: the wheels follow the road's own bend just ahead of the front axle (the
+      // curvature over 6 m), as a driver turns in before the car does; not the GPS's yaw noise
+      const r = this.track, m = this.trackM + 1.5;
+      const b0 = bearingDeg(r.at(m - 4).p, r.at(m + 1).p);
+      const b1 = bearingDeg(r.at(m + 1).p, r.at(m + 6).p);
+      const kappa = (angleDiff(b0, b1) * Math.PI) / 180 / 5;
+      steerTarget = -Math.atan(WHEELBASE * kappa * 1.25);
+    } else if (this.speed > 0.8) steerTarget = -Math.atan((WHEELBASE * 1.6 * this.yawRate) / this.speed);
     else steerTarget = this.steer; // standing still: the wheels stay where they were
     steerTarget = Math.max(-0.58, Math.min(0.58, steerTarget));
-    this.steer += (steerTarget - this.steer) * (1 - Math.exp(-dt / 0.16));
+    this.steer += (steerTarget - this.steer) * (1 - Math.exp(-dt / 0.22));
     this.spin += ((this.inputs.reverse ? -1 : 1) * this.speed * dt) / WHEEL_R;
     this.rig.setWheelMotion(this.spin, this.steer);
     // subtle cornering roll so bends feel alive in both GPS and CAN steering
@@ -384,6 +409,10 @@ export class AstraCarLayer implements CustomLayerInterface {
         headlightMode: i.headlights >= 1.2 ? 'high' : i.headlights >= 0.6 ? 'low' : i.headlights > 0.1 ? 'drl' : 'off',
         musicBeat: beat,
       });
+      // the lead arrow fades away under the scene instead of vanishing
+      this.leadFade += (0 - this.leadFade) * (1 - Math.exp(-dt / 0.25));
+      const lu = (this.lead.material as THREE.ShaderMaterial).uniforms;
+      lu.uEnergy.value *= Math.exp(-dt / 0.25);
       this.stepMapScene(now);
       return;
     }
@@ -408,10 +437,30 @@ export class AstraCarLayer implements CustomLayerInterface {
     au.uPulseRing.value = pr > 0 && pr < 1 ? pr : 0;
     // the lead arrow: further out and longer the flatter the camera looks, so it clears the roof
     const t = Math.max(0, Math.min(1, (this.map.getPitch() - 50) / 28));
-    this.lead.position.z = 3.5 + t * 4.4;
+    const leadZ = 3.5 + t * 4.4;
+    this.leadFade += (1 - this.leadFade) * (1 - Math.exp(-dt / 0.35));
+    // on a route it lies along the road: where the route is that far ahead, turned with it, so in a
+    // bend it curves away with the street instead of pointing straight off the road
+    let lx = 0, lz = leadZ, yaw = 0;
+    if (this.onTrack && this.track) {
+      const sc = this.carScaleNow;
+      const r = this.track;
+      const at = r.at(this.trackM + leadZ * sc).p;
+      const cosLat = Math.cos((this.pos[1] * Math.PI) / 180);
+      const east = (at[0] - this.pos[0]) * 111320 * cosLat, north = (at[1] - this.pos[1]) * 110540;
+      const h = (this.heading * Math.PI) / 180;
+      lz = (east * Math.sin(h) + north * Math.cos(h)) / sc;
+      lx = -(east * Math.cos(h) - north * Math.sin(h)) / sc; // the car frame's +x is left
+      const ahead = bearingDeg(r.at(this.trackM + leadZ * sc - 2).p, r.at(this.trackM + leadZ * sc + 3).p);
+      yaw = (-angleDiff(this.heading, ahead) * Math.PI) / 180;
+    }
+    const lk = 1 - Math.exp(-dt / 0.2);
+    this.lead.position.x += (lx - this.lead.position.x) * lk;
+    this.lead.position.z += (lz - this.lead.position.z) * lk;
+    this.lead.rotation.z += (yaw - this.lead.rotation.z) * lk;
     this.lead.scale.set(1 + t * 0.35, 1 + t * 1.5, 1);
     const lu = (this.lead.material as THREE.ShaderMaterial).uniforms;
-    lu.uEnergy.value = (ignitionOn ? 1 : 0.1) * Math.min(1.8, this.markerBoost);
+    lu.uEnergy.value = (ignitionOn ? 1 : 0.1) * Math.min(1.8, this.markerBoost) * this.leadFade;
     lu.uBeat.value = 0;
     lu.uTime.value = now / 1000;
   }
@@ -553,7 +602,16 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.sceneYaw = tt.rotation.y;
     tt.rotation.y = 0;
     e.headunitStage.group.position.set(0, 0, 0);
-    if (this.sceneLeaving) return; // on the way back the map flies its own camera
+    if (this.sceneLeaving) {
+      // on the way back the map flies its own camera; the lens eases back to the driving one
+      // alongside (not in one step, which jumps the whole picture)
+      if (this.savedCam) {
+        const cur = this.map.getVerticalFieldOfView();
+        const next = cur + (this.savedCam.fov - cur) * (1 - Math.exp(-dtMs / 1000 / 0.28));
+        if (Math.abs(next - cur) > 0.01) this.map.setVerticalFieldOfView(next);
+      }
+      return;
+    }
     // the scene camera in the rig's frame (the rig at the car group's origin), the spin turned
     // into an orbit; then into local metres around the car and on to the map
     const eye = this.vEye.copy(e.studioCamera.position);
@@ -597,7 +655,6 @@ export class AstraCarLayer implements CustomLayerInterface {
     if (!e || !this.studioMode) return;
     e.mode('nav_drive' as any, undefined, { durationMs });
     this.sceneLeaving = true;
-    if (this.savedCam) this.map.setVerticalFieldOfView(this.savedCam.fov);
     try {
       if (flyBack) await flyBack();
     } finally {
@@ -618,6 +675,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.rig.contactShadow.visible = true;
     e.setMapMarkerVisible(false); // the map has its own arrow under the car (this.ember)
     if (this.savedCam) {
+      this.map.setVerticalFieldOfView(this.savedCam.fov); // the last hundredth of a degree
       this.map.setMaxPitch(this.savedCam.maxPitch);
       this.map.setMaxZoom(this.savedCam.maxZoom);
       this.savedCam = null;
@@ -650,6 +708,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     const zk = this.studioMode ? 1 : Math.min(6, Math.max(1, Math.pow(2, 16.5 - this.map.getZoom())));
     const sc = this.prefs.scale * zk;
     car.scale.set(-sc, sc, sc);
+    this.carScaleNow = sc;
     // far out the red glow under it is what you find the car by: brighter with distance
     this.markerBoost = Math.min(2.4, 1 + (zk - 1) * 0.12);
 
@@ -666,7 +725,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     }
 
     if (!this.studioMode) for (const g of this.glows) g.mesh.visible = g.u.value > 0.003;
-    this.lead.visible = !this.studioMode;
+    this.lead.visible = this.leadFade > 0.01;
 
     const proj = main.multiply(frame).multiply(MIRROR_X);
     // a real camera: where the eye is (the point the projection sends to w = 0 with x = y = 0),

@@ -24,8 +24,10 @@ import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Traffic
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -139,6 +141,25 @@ internal fun AstraDriveSettingsPane() {
         ) { AstraDrive.set(context, AstraDrive.STEER_INVERT, it) }
     }
 
+    DSection("Parking hardware")
+    DCard {
+        SettingsToggle(
+            Icons.Filled.Sensors, "Front parking sensors",
+            "The car has sensors in the front bumper. Off: the parking scene shows only the rear, without turning the car round.",
+            p[AstraDrive.PDC_FRONT]
+        ) { AstraDrive.set(context, AstraDrive.PDC_FRONT, it) }
+        SettingsToggle(
+            Icons.Filled.Sensors, "Rear parking sensors",
+            "The car has sensors in the rear bumper. Off: the parking scene shows only the front.",
+            p[AstraDrive.PDC_REAR]
+        ) { AstraDrive.set(context, AstraDrive.PDC_REAR, it) }
+        SettingsToggle(
+            Icons.Filled.Videocam, "Rear camera",
+            "A reversing camera is fitted: reverse gear shows Astra's own camera view with the guide lines. Off: reverse shows the rear sensors instead.",
+            p[AstraDrive.REAR_CAMERA]
+        ) { AstraDrive.set(context, AstraDrive.REAR_CAMERA, it) }
+    }
+
     DSection("Try a scene")
     DCard {
         val testActive by TrafficTestDrive.active.collectAsState()
@@ -213,7 +234,6 @@ private val SCENE_TESTS = listOf(
     SceneTest("Idle", "The car at rest, slowly turning.", "idle"),
     SceneTest("Traffic light", "Waiting at a red light.", "stoplight"),
     SceneTest("Emergency vehicle", "An ambulance or police car close by.", "emergency"),
-    SceneTest("Indicators", "The turn signal scene.", "signaal"),
 )
 
 /** A row that does something (the same look as the rows elsewhere in the settings). */

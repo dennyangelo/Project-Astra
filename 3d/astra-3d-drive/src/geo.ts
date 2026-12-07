@@ -127,3 +127,33 @@ export function centroid(geom: GeoJSON.Geometry): LngLat {
   for (const c of ring) { x += c[0]; y += c[1]; }
   return ring.length ? [x / ring.length, y / ring.length] : [0, 0];
 }
+
+/**
+ * [pts] with every real corner rounded: where two segments meet at more than ~12 degrees, the
+ * line leaves the first segment before the vertex and joins the second after it on a smooth curve
+ * (a quadratic Bezier through the vertex as control point, which is close to a circular arc).
+ * The cut back is what a turn of [radius] metres needs, at most 45 % of either segment, so short
+ * segments (a roundabout, a curved road already drawn in many points) keep their shape.
+ */
+export function roundCorners(pts: LngLat[], radius = 9): LngLat[] {
+  if (pts.length < 3) return pts;
+  const out: LngLat[] = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], v = pts[i], b = pts[i + 1];
+    const lenIn = distanceM(a, v), lenOut = distanceM(v, b);
+    const turn = Math.abs(angleDiff(bearingDeg(a, v), bearingDeg(v, b)));
+    if (turn < 12 || turn > 170 || lenIn < 0.5 || lenOut < 0.5) { out.push(v); continue; }
+    const cut = Math.min(radius * Math.tan((turn * rad) / 2), lenIn * 0.45, lenOut * 0.45);
+    if (cut < 0.6) { out.push(v); continue; }
+    const p0: LngLat = [v[0] + (a[0] - v[0]) * (cut / lenIn), v[1] + (a[1] - v[1]) * (cut / lenIn)];
+    const p2: LngLat = [v[0] + (b[0] - v[0]) * (cut / lenOut), v[1] + (b[1] - v[1]) * (cut / lenOut)];
+    // about one point per 1.5 m of curve, 3 to 10
+    const n = Math.max(3, Math.min(10, Math.round((cut * 2) / 1.5)));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n, u = 1 - t;
+      out.push([u * u * p0[0] + 2 * u * t * v[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * v[1] + t * t * p2[1]]);
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}

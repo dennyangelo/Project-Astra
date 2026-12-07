@@ -1544,7 +1544,6 @@ object PhoneLink {
                     4 -> "idle" to null
                     5 -> "stoplight" to null
                     6 -> "emergency" to null
-                    7 -> "signaal" to null
                     else -> "nav_drive" to null
                 }
                 AstraDrive.testScene(mode, args)

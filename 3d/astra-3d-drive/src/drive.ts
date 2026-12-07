@@ -10,8 +10,8 @@
 import maplibregl, { Map as MlMap, GeoJSONSource, StyleSpecification } from 'maplibre-gl';
 import * as THREE from 'three';
 import { AstraCarLayer } from './carLayer';
-import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset } from './geo';
-import { cornerBoard, emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
+import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset, roundCorners } from './geo';
+import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
 // ---------------------------------------------------------------------------------------------
 // Settings (all adjustable from Astra's settings through AstraDrive.setPrefs)
@@ -343,22 +343,11 @@ function addOwnLayers(): void {
     id: 'astra-buildings', type: 'fill-extrusion', source: vector, 'source-layer': 'building', minzoom: 14.8,
     paint: {
       'fill-extrusion-color': buildingPaint(),
-      // close in, the chase camera is ~20 m up: full-height blocks would stand in front of the car
-      // as walls (and the camera inside them in narrow streets). Low-rise there; the arrival and
-      // overview shots (zoom <= 18.6) keep real heights.
-      // zoomed far out the blocks sink into the street and fade: the route and the car stay in
-      // sight, and the GPU is not asked for a whole city of walls (the stutter when zooming out)
-      'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'],
-        15, 0,
-        16.2, ['coalesce', ['get', 'render_height'], 8],
-        18.6, ['coalesce', ['get', 'render_height'], 8],
-        19.6, ['min', ['*', ['coalesce', ['get', 'render_height'], 8], 0.45], 11]],
-      'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'],
-        15, 0,
-        16.2, ['coalesce', ['get', 'render_min_height'], 0],
-        18.6, ['coalesce', ['get', 'render_min_height'], 0],
-        19.6, ['min', ['*', ['coalesce', ['get', 'render_min_height'], 0], 0.45], 11]],
-      'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 0.94],
+      // every building at its own (real-ish) height at every zoom: a house does not grow or sink
+      // when the camera moves. Far out the blocks fade in and out instead of popping.
+      'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+      'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+      'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14.8, 0, 15.8, 0.94],
       'fill-extrusion-vertical-gradient': true,
     },
   }, beforeLabels);
@@ -367,9 +356,9 @@ function addOwnLayers(): void {
     id: 'dest-building', type: 'fill-extrusion', source: 'dest-building',
     paint: {
       'fill-extrusion-color': '#ff1a12',
-      // as low as its neighbours while driving close in; real height in the arrival shot
-      'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 18.6, ['+', ['get', 'h'], 0.4], 19.6, ['+', ['min', ['*', ['get', 'h'], 0.45], 11], 0.4]],
-      'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 18.6, ['get', 'b'], 19.6, ['min', ['*', ['get', 'b'], 0.45], 11]],
+      // its real height, a little over the dark block it covers
+      'fill-extrusion-height': ['+', ['get', 'h'], 0.4],
+      'fill-extrusion-base': ['get', 'b'],
       'fill-extrusion-opacity': 1,
     },
   }, beforeLabels);
@@ -491,12 +480,19 @@ let qualityNow = prefs.quality;
 let qualityChangedAt = 0;
 function pixelRatio(): number { return (window.devicePixelRatio || 1) * qualityNow; }
 
+/**
+ * Every change of sharpness resizes the canvas, and a resized canvas shows one empty (black)
+ * frame: it only goes down, after two slow measurements in a row, and never back up by itself
+ * (the setting, or the next start, brings it back).
+ */
+let slowRuns = 0;
 function adaptQuality(now: number, fps: number): void {
   if (!map || document.hidden || flying || now - qualityChangedAt < 15000) return;
+  slowRuns = fps < 50 ? slowRuns + 1 : 0;
   let next = qualityNow;
-  if (fps < 52 && qualityNow > 1) next = Math.max(1, qualityNow - 0.25);
-  else if (fps > 58.5 && qualityNow < prefs.quality) next = Math.min(prefs.quality, qualityNow + 0.25);
+  if (slowRuns >= 2 && qualityNow > 1) next = Math.max(1, qualityNow - 0.25);
   if (next === qualityNow) return;
+  slowRuns = 0;
   log(`sharpness ${qualityNow} -> ${next} (fps ${fps.toFixed(1)})`);
   qualityNow = next;
   qualityChangedAt = now;
@@ -590,7 +586,8 @@ function frame(now: number): void {
   updateBlur();
   updateFog();
   checkRoadside(now);
-  if (corner) corner.board.update(now, corner.k = Math.min(1, corner.k + dt * 2.5));
+  fadeTurnArrow(dt);
+  stepGlance(now, dt);
   map.triggerRepaint();
   requestAnimationFrame(frame);
 }
@@ -632,7 +629,9 @@ function followCamera(dt: number): void {
   padFrac += ((mini ? 0.34 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.6));
   camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
   camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.9));
-  camBearing = (camBearing + angleDiff(camBearing, car.heading) * (1 - Math.exp(-dt / 0.55)) + 360) % 360;
+  // a glance (an open door or belt while driving) turns the camera a little towards that side
+  glanceYaw += (glanceTarget - glanceYaw) * (1 - Math.exp(-dt / 0.7));
+  camBearing = (camBearing + angleDiff(camBearing, car.heading + glanceYaw) * (1 - Math.exp(-dt / 0.55)) + 360) % 360;
   // the car sits low on the screen (the map's focal point is pushed down with padding), and the
   // camera looks a little further ahead the faster it goes
   const ahead = mini ? 0 : Math.min(1, v / 30) * 18;
@@ -866,6 +865,9 @@ function closestOnSegment(p: LngLat, a: LngLat, b: LngLat): LngLat {
 function setRoute(line: LngLat[], osrmSteps: any[]): void {
   if (line.length > 1) prefetchRoute(line);
   (window as any).__routeLine = line; // DevTools / emulator drive tests
+  // the corners rounded as a car drives them (not the routing's straight segments meeting at a
+  // point): the line on the map, the car's track and the turn arrow all follow the same curve
+  line = roundCorners(line);
   route = new RouteLine(line);
   alongM = 0;
   car.setTrack(route);
@@ -930,8 +932,6 @@ function updateGuidance(now: number): void {
   const bends = !!next && (/turn|fork|ramp|end of road|roundabout|rotary|merge/.test(next.type) || /left|right/.test(next.modifier ?? ''));
   const turnAt = next && bends && next.type !== 'arrive' && next.at - alongM < 400 ? next.at : null;
   showTurnArrow(turnAt);
-  showCorner(turnAt != null && next && /left|right/.test(next.modifier ?? '') && !/slight/.test(next.modifier ?? '') && !/roundabout|rotary/.test(next.type)
-    ? { at: turnAt, dir: /left/.test(next.modifier ?? '') ? -1 : 1 } : null);
   if (next) {
     const dist = next.at - alongM;
     renderManeuver(next, dist);
@@ -955,12 +955,40 @@ function updateGuidance(now: number): void {
 
 /** The route through the turn at [atM] (metres along it) as a white arrow on the road; null hides it. */
 let turnArrowAt: number | null = null;
+let turnArrowWant = 0;
+let turnArrowFade = 0;
+let turnArrowShown = -1;
+const TURN_ARROW_LAYERS: [string, string, number][] = [
+  ['route-turn-casing', 'line-opacity', 1], ['route-turn-head-casing', 'line-opacity', 1],
+  ['route-turn', 'line-opacity', 1], ['route-turn-head', 'fill-opacity', 1],
+];
+let turnArrowBase: number[] | null = null;
+/** Per frame: the turn arrow's opacity towards in or out (0.35 s), the paint set only when it changes. */
+function fadeTurnArrow(dt: number): void {
+  if (!map.getLayer('route-turn')) return;
+  if (!turnArrowBase) turnArrowBase = TURN_ARROW_LAYERS.map(([id, prop]) => {
+    const v = map.getPaintProperty(id, prop);
+    return typeof v === 'number' ? v : 1;
+  });
+  turnArrowFade += (turnArrowWant - turnArrowFade) * (1 - Math.exp(-dt / 0.35));
+  if (turnArrowWant === 0 && turnArrowFade < 0.01) {
+    turnArrowFade = 0;
+    if (turnArrowShown !== 0) (map.getSource('route-turn') as GeoJSONSource | undefined)?.setData(emptyFc());
+  }
+  const q = Math.round(turnArrowFade * 50) / 50;
+  if (q === turnArrowShown) return;
+  turnArrowShown = q;
+  TURN_ARROW_LAYERS.forEach(([id, prop], i) => map.setPaintProperty(id, prop, turnArrowBase![i] * q));
+}
 function showTurnArrow(atM: number | null): void {
   if (atM === turnArrowAt) return;
   turnArrowAt = atM;
   const src = map.getSource('route-turn') as GeoJSONSource | undefined;
   if (!src) return;
-  if (atM == null || !route) { src.setData(emptyFc()); return; }
+  // it fades out (and its data goes once it is gone) instead of vanishing
+  if (atM == null || !route) { turnArrowWant = 0; return; }
+  turnArrowWant = 1;
+  turnArrowFade = 0;
   const from = Math.max(0, atM - 32);
   const to = Math.min(route.length, atM + 22);
   const pts: LngLat[] = [];
@@ -979,22 +1007,6 @@ function showTurnArrow(atM: number | null): void {
   ] });
 }
 
-/** The board past the next real corner (not a slight bend, not a roundabout); null takes it away. */
-let corner: { at: number; board: ReturnType<typeof cornerBoard>; k: number } | null = null;
-function showCorner(c: { at: number; dir: number } | null): void {
-  if (corner && c && corner.at === c.at) return;
-  if (corner) { removeRoadside(corner.board.group); corner = null; }
-  if (!c || !route) return;
-  const t = route.at(c.at).p;
-  const bIn = bearingDeg(route.at(Math.max(0, c.at - 15)).p, t);
-  const board = cornerBoard(c.dir);
-  board.group.scale.setScalar(1.5);
-  // facing the car as it comes up to the corner, across the street it turns into
-  board.group.rotation.y = (((bIn + 180) % 360) * Math.PI) / 180;
-  placeRoadside(board.group, t, bIn, 9);
-  corner = { at: c.at, board, k: 0 };
-}
-
 function arrive(): void {
   toast('Bestemming bereikt');
   endRoute();
@@ -1006,7 +1018,6 @@ function endRoute(): void {
   car.setTrack(null);
   car.arrows.setRoute(null);
   steps = [];
-  showCorner(null);
   (map.getSource('route') as GeoJSONSource)?.setData(emptyFc());
   showTurnArrow(null);
   document.body.dataset.routing = '0';
@@ -1371,10 +1382,50 @@ function setEmergency(active: boolean, side: 'left' | 'right' = 'right', text = 
 // Scenes: the engine's full-screen modes (deuren, gordels, shutdown, ...) and back to the map
 
 let sceneWanted: { mode: string; args?: Record<string, unknown> } = { mode: 'nav_drive' };
+
+/**
+ * While driving an open door or belt is not a scene (the camera would leave the road): the follow
+ * camera turns a little towards that side for a few seconds, a line says what is open, and it
+ * turns back. Standing (or below walking pace) the full scene plays as before.
+ */
+const GLANCE_MODES = new Set(['deuren', 'gordels']);
+let glanceYaw = 0;
+let glanceTarget = 0;
+let glanceUntil = 0;
+let glanceKey = '';
+let sceneCheckAt = 0;
+function driving(): boolean { return car.speed > 2.2; }
+function glanceAt(mode: string, args: Record<string, unknown> | undefined): void {
+  const key = mode + JSON.stringify(args ?? {});
+  if (key === glanceKey) return;
+  glanceKey = key;
+  const doors = (Array.isArray(args?.doors) ? args!.doors : []) as number[];
+  const seats = (Array.isArray(args?.seats) ? args!.seats : []) as number[];
+  const left = !!(doors[0] || doors[2] || seats[0] || seats[2]);
+  const right = !!(doors[1] || doors[3] || seats[1] || seats[3]);
+  // the camera goes round to the side that is open (to its left: the bearing turns right)
+  glanceTarget = left && !right ? 38 : right && !left ? -38 : 0;
+  glanceUntil = performance.now() + 2800;
+  const what = mode === 'deuren'
+    ? (doors[4] ? 'Motorkap open' : doors[5] ? 'Achterklep open' : 'Portier open')
+    : 'Gordel los';
+  toast(what);
+}
+function stepGlance(now: number, _dt: number): void {
+  if (glanceTarget !== 0 && now > glanceUntil) glanceTarget = 0;
+  // a scene that waited for the car to stop, or a scene to leave because the car drives off
+  if (now - sceneCheckAt < 400 || sceneBusy) return;
+  sceneCheckAt = now;
+  const shown = car.studioMode ?? 'nav_drive';
+  if (GLANCE_MODES.has(sceneWanted.mode) ? (driving() ? shown !== 'nav_drive' : shown !== sceneWanted.mode) : false) void runScenes();
+  if (!GLANCE_MODES.has(sceneWanted.mode)) glanceKey = '';
+}
 let sceneBusy = false;
 
 /** Asks for a scene; only the newest request counts, each move finishes before the next starts. */
 function setScene(mode: string, args?: Record<string, unknown>): void {
+  // the blinker scene is gone (the blinkers show on the car while driving)
+  if (mode === 'signaal') mode = 'nav_drive';
   sceneWanted = { mode: mode || 'nav_drive', args };
   if (!sceneBusy) void runScenes();
 }
@@ -1392,12 +1443,17 @@ function tilesReady(maxMs: number): Promise<void> {
 /** The map's camera back behind the car, where followCamera takes it on from. */
 async function flyToChase(ms: number): Promise<void> {
   if (!car.pos) return;
+  // where followCamera would be now (not where it was before the scene): the follow loop takes
+  // over from exactly the pose the flight ends in, so there is no second move after it
+  const outK = frameKind === 'minimap' ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
+  camZoom = frameKind === 'minimap' ? 18.3 - Math.min(1, car.speed / 30) * 0.6 : baseZoomTarget() + zoomBias;
+  camPitch = frameKind === 'minimap' ? prefs.pitch - 4 : (stopped ? prefs.pitch - 6 : prefs.pitch) * (1 - outK) + 30 * outK;
   camBearing = car.heading;
   const h = map.getContainer().clientHeight;
   flying = true;
   try {
     await easeCam({
-      center: offset(car.pos, camBearing, camOffsetM) as any, zoom: Math.min(camZoom, 22), bearing: camBearing, pitch: Math.min(camPitch, 80),
+      center: offset(car.pos, camBearing, camOffsetM) as any, zoom: camZoom, bearing: camBearing, pitch: camPitch,
       padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 }, duration: ms,
     } as any);
   } finally {
@@ -1421,7 +1477,11 @@ async function runScenes(): Promise<void> {
   sceneBusy = true;
   try {
     for (;;) {
-      const want = sceneWanted;
+      let want = sceneWanted;
+      if (GLANCE_MODES.has(want.mode) && driving() && view === 'follow') {
+        glanceAt(want.mode, want.args);
+        want = { mode: 'nav_drive' };
+      }
       const current = car.studioMode ?? 'nav_drive';
       if (want.mode === current) {
         if (car.studioMode) car.updateStudio(want.args); // same scene, new data: the camera keeps moving

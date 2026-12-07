@@ -97,6 +97,10 @@ internal object AstraDrive {
     val REPORTS = PrefKey.Bool("reports", true)
     val EMERGENCY_GUIDE = PrefKey.Bool("emergency_guide", true)
     val STEER_INVERT = PrefKey.Bool("steer_invert", false)
+    /** The parking hardware the car has: the scenes show only what is fitted. */
+    val PDC_FRONT = PrefKey.Bool("pdc_front", true)
+    val PDC_REAR = PrefKey.Bool("pdc_rear", true)
+    val REAR_CAMERA = PrefKey.Bool("rear_camera", true)
     /** Open doors, an open belt and the engine switched off as full-screen scenes in the map, not as pop-ups. */
     val SCENES = PrefKey.Bool("scenes", true)
 
@@ -646,25 +650,29 @@ internal object AstraDrive {
                 @Suppress("UNCHECKED_CAST")
                 val test = a[4] as Pair<String, String?>?
                 val doors = a[0] as McuReader.DoorState?
+                val hw = parkingHardware()
                 fun b(v: Boolean) = if (v) 1 else 0
                 when {
                     test != null -> "AstraDrive.scene(${JSONObject.quote(test.first)}" + (test.second?.let { ",${JSONObject.quote(it)}" } ?: "") + ")"
                     a[3] != true -> "AstraDrive.scene('nav_drive')"
                     a[2] == false -> "AstraDrive.scene('shutdown')"
-                    c.reverse -> {
+                    c.reverse && hw.camera -> {
                         val ctx = appContext
                         val sign = if (ctx != null && prefs(ctx)[STEER_INVERT]) -1 else 1
                         val steer = ((c.wheel ?: 0.0) * sign / 15.8 * 10).roundToInt().coerceIn(-340, 340)
-                        val arr = JSONArray(listOf(steer) + pdcZones(c.radar) + listOf(1, 1, 1, 0, 1))
+                        val arr = JSONArray(listOf(steer) + pdcZones(c.radar) + listOf(1, 1, 1, 0, 1) + hw.ends)
                         "AstraDrive.scene('rearcam',${JSONObject.quote(JSONObject().put("rearcam", arr).toString())})"
                     }
+                    // reversing without a camera: the rear sensors, if there are any
+                    c.reverse && hw.rear ->
+                        "AstraDrive.scene('pdc',${JSONObject.quote(JSONObject().put("pdc", JSONArray(pdcZones(c.radar) + hw.ends)).toString())})"
                     doors != null -> {
                         val d = JSONArray(listOf(b(doors.frontLeft), b(doors.frontRight), b(doors.rearLeft), b(doors.rearRight), b(doors.bonnet), b(doors.tailgate)))
                         "AstraDrive.scene('deuren',${JSONObject.quote(JSONObject().put("doors", d).toString())})"
                     }
                     a[1] == true -> "AstraDrive.scene('gordels',${JSONObject.quote(JSONObject().put("seats", JSONArray(listOf(1, 0, 0, 0, 0))).toString())})"
-                    c.radar?.active == true && (c.speed ?: 0.0) < PDC_MAX_KMH ->
-                        "AstraDrive.scene('pdc',${JSONObject.quote(JSONObject().put("pdc", JSONArray(pdcZones(c.radar))).toString())})"
+                    (hw.front || hw.rear) && c.radar?.active == true && (c.speed ?: 0.0) < PDC_MAX_KMH ->
+                        "AstraDrive.scene('pdc',${JSONObject.quote(JSONObject().put("pdc", JSONArray(pdcZones(c.radar) + hw.ends)).toString())})"
                     else -> "AstraDrive.scene('nav_drive')"
                 }
             }.distinctUntilChanged().collect { queue("scene", it) }
@@ -680,6 +688,17 @@ internal object AstraDrive {
      * The car's sensors as the scene's six zones and its side flag: front left/centre/right, rear
      * left/centre/right (each the closest of its two sensors), 3 = red (close), 2 = orange, 1 = green, 0 = nothing.
      */
+    private class ParkingHardware(val front: Boolean, val rear: Boolean, val camera: Boolean) {
+        /** The two "fitted" flags the scene's sensor array ends with. */
+        val ends: List<Int> get() = listOf(if (front) 1 else 0, if (rear) 1 else 0)
+    }
+
+    private fun parkingHardware(): ParkingHardware {
+        val ctx = appContext ?: return ParkingHardware(true, true, true)
+        val p = prefs(ctx)
+        return ParkingHardware(p[PDC_FRONT], p[PDC_REAR], p[REAR_CAMERA])
+    }
+
     internal fun pdcZones(r: Radar?): List<Int> {
         if (r == null) return listOf(0, 0, 0, 0, 0, 0, 0)
         fun zone(l: List<Int?>, from: Int, to: Int): Int {
@@ -697,8 +716,9 @@ internal object AstraDrive {
             if (s.kind != TrafficKind.EMERGENCY || s.lat == null || s.lng == null) return@firstOrNull false
             val d = FloatArray(2)
             Location.distanceBetween(here.latitude, here.longitude, s.lat, s.lng, d)
-            val ahead = !here.hasBearing() || abs(((d[1] - here.bearing + 540f) % 360f) - 180f) < 100f
-            d[0] < 1500f && (ahead || d[0] < 300f)
+            // only one that will pass the car: on the rest of the route (or, without one, on the
+            // road straight ahead), or right beside it; not one on another street or route
+            d[0] < 1500f && (d[0] < 80f || RouteCorridor.onMyWay(s.lat, s.lng))
         }
         if (near == null && !emergencyOn) return
         emergencyOn = near != null
