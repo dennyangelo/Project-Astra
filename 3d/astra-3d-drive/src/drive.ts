@@ -63,7 +63,7 @@ const prefs: DrivePrefs = {
   quality: 1.5,
   motionBlur: 0.35,
   transitionMs: 1600,
-  pitch: 78,
+  pitch: 70,
   zoomSlow: 20.5,
   zoomFast: 19.5,
   buildingColor: 'astra',
@@ -395,7 +395,9 @@ function addOwnLayers(): void {
   map.addLayer({ id: 'veil', type: 'background', paint: { 'background-color': '#000000', 'background-opacity': 0 } });
   // the distance fog in the map, under the car: it never covers the car or a scene
   map.addLayer(fogLayer);
-  map.addLayer(spaceLayer);
+  // space goes under the streets and buildings: the first layer after the map's background
+  const firstOver = map.getStyle().layers.find((l) => l.type !== 'background')?.id;
+  map.addLayer(spaceLayer, firstOver);
   map.addLayer(car);
 }
 
@@ -444,8 +446,8 @@ async function startMap(): Promise<void> {
     // ends, and the far, coarser tiles melt away instead of showing their seams
     try {
       (map as any).setSky({
-        'sky-color': '#000000', 'horizon-color': '#1a0504', 'fog-color': '#000000',
-        'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.75, 'fog-ground-blend': 0.55, 'atmosphere-blend': 0,
+        'sky-color': '#020204', 'horizon-color': '#24090a', 'fog-color': '#000000',
+        'sky-horizon-blend': 0.35, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.9, 'atmosphere-blend': 0,
       });
     } catch (e) { log('sky: ' + e); }
     if (params.get('debug') === '1') {
@@ -647,7 +649,8 @@ function followCamera(dt: number): void {
   // further out, the camera looks more straight down (like any map): over the town, not across it
   const outK = mini ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
   // the circle tilts as far as the full map: the car low in it, the road ahead filling it
-  const pitchTarget = mini ? prefs.pitch - 4 : (stopped ? prefs.pitch - 6 : prefs.pitch) * (1 - outK) + 30 * outK;
+  // with Ad Astra open the camera looks up a little more: a band more of space over the streets
+  const pitchTarget = mini ? prefs.pitch - 4 : (stopped ? prefs.pitch - 6 : prefs.pitch + 4 * space.active) * (1 - outK) + 30 * outK;
   // during a glance the car comes up towards the middle, so its side is in full view
   const glancing = glanceTarget !== 0 || Math.abs(glanceYaw) > 2;
   padFrac += ((mini ? 0.34 : glancing ? 0.3 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.8));
@@ -688,18 +691,20 @@ function setView(next: View): void {
 
 /**
  * Fog: far streets fade into the night instead of ending at what is loaded. Drawn by the map as a
- * layer under the car (the car is always on top), a gradient from 190 m ahead (clear) to 520 m
- * (night colour), only the far distance, measured along the view every frame. In a scene it fades away (1/2 s): the
+ * layer under the car (the car is always on top), a gradient from 260 m ahead (clear) to 750 m,
+ * never fully dark (at most 80 %): only the far distance, measured along the view every frame. In a scene it fades away (1/2 s): the
  * scene's camera looks anywhere, the fog would cut its picture in half.
  */
 const fog = { yFar: 0, yNear: 0, ok: false, rgb: [0, 0, 0] as number[], k: 1 };
 const FOG_VS = `attribute vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
 const FOG_FS = `precision mediump float;
-uniform vec2 uY; uniform float uH; uniform vec3 uColor; uniform float uK;
+uniform vec2 uY; uniform float uH; uniform vec3 uColor; uniform float uK; uniform float uYH; uniform float uSky;
 void main() {
   float y = uH - gl_FragCoord.y; // pixels from the top
   float t = clamp((y - uY.x) / max(1.0, uY.y - uY.x), 0.0, 1.0);
   float a = (1.0 - smoothstep(0.0, 1.0, t)) * uK;
+  // with Ad Astra open the fog stays on the streets: the sky above the horizon is space's
+  a *= mix(1.0, smoothstep(uYH - 2.0, uYH + 30.0, y), uSky);
   gl_FragColor = vec4(uColor * a, a);
 }`;
 let fogProg: WebGLProgram | null = null;
@@ -728,7 +733,11 @@ const fogLayer: maplibregl.CustomLayerInterface = {
     gl.uniform2f(gl.getUniformLocation(fogProg, 'uY'), fog.yFar * ratio, fog.yNear * ratio);
     gl.uniform1f(gl.getUniformLocation(fogProg, 'uH'), gl.drawingBufferHeight);
     gl.uniform3f(gl.getUniformLocation(fogProg, 'uColor'), fog.rgb[0] / 255, fog.rgb[1] / 255, fog.rgb[2] / 255);
-    gl.uniform1f(gl.getUniformLocation(fogProg, 'uK'), fog.k);
+    // lighter still with space open: the far streets run on up to the stars
+    gl.uniform1f(gl.getUniformLocation(fogProg, 'uK'), fog.k * (0.8 - 0.55 * Math.min(1, space.active)));
+    const kk = gl.drawingBufferHeight / Math.max(1, (gl.canvas as HTMLCanvasElement).clientHeight || gl.drawingBufferHeight);
+    gl.uniform1f(gl.getUniformLocation(fogProg, 'uYH'), space.horizonY * kk);
+    gl.uniform1f(gl.getUniformLocation(fogProg, 'uSky'), Math.min(1, space.active * 1.5));
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.STENCIL_TEST);
     gl.enable(gl.BLEND);
@@ -746,8 +755,8 @@ function updateFog(): void {
   const s = Math.min(16, Math.max(1, 2 ** (20.5 - map.getZoom())));
   const b = map.getBearing();
   const centre = map.getCenter().toArray() as LngLat;
-  const yNear = map.project(offset(centre, b, 190 * s) as any).y;
-  const yFar = map.project(offset(centre, b, 520 * s) as any).y;
+  const yNear = map.project(offset(centre, b, 260 * s) as any).y;
+  const yFar = map.project(offset(centre, b, 750 * s) as any).y;
   const hex = AMBIENT_LOOK[ambient ?? 'night'].bg;
   fog.rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   fog.ok = Number.isFinite(yNear) && Number.isFinite(yFar) && yFar < yNear && yNear > 0;
