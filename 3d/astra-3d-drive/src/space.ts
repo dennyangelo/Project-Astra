@@ -597,6 +597,155 @@ vec4 asteroids(vec2 q, float seed, float light) {
   return vec4(col, cover);
 }
 
+// a quasar: a black hole's furnace outshining its whole galaxy: a blinding point with spikes, two
+// thin jets with knots running out of it (on the highs), radio lobes where they end
+vec3 quasar(vec2 q, float seed) {
+  float r = length(q);
+  vec2 a = rot(q, seed * 3.0);
+  vec3 col = vec3(0.9, 0.95, 1.0) * (exp(-r * r / 0.0003) * 3.0 + exp(-r / 0.04) * 0.35);
+  col += vec3(0.8, 0.88, 1.0) * (exp(-abs(q.x) / 0.004) + exp(-abs(q.y) / 0.004)) * exp(-r / 0.1) * 0.45;
+  float along = abs(a.y), side = abs(a.x);
+  float jet = exp(-pow(side / (0.006 + 0.025 * along), 2.0)) * exp(-along * 1.5) * smoothstep(0.02, 0.06, along) * step(along, 0.75);
+  float knots = 0.5 + 0.8 * smoothstep(0.55, 0.9, noise(vec3(along * 16.0 - uTime * 0.7, seed * 9.0, 0.0)));
+  col += vec3(0.45, 0.62, 1.0) * jet * knots * (0.7 + 0.9 * uBands.z);
+  vec2 l = vec2(a.x, along - 0.78);
+  float lobe = smoothstep(0.35, 0.75, fbm(vec3(l * 7.0, seed * 4.0 + sign(a.y)))) * exp(-dot(l, l) / 0.012);
+  col += vec3(0.65, 0.35, 0.95) * lobe * 0.8;
+  col += vec3(1.0, 0.85, 0.65) * exp(-length(vec2(a.x * 1.8, a.y)) / 0.1) * 0.22;
+  return col;
+}
+
+// a gravitational lens: a golden galaxy so heavy it bends the light of a blue one far behind it
+// into a ring round itself, brighter in arcs, with two images of the far galaxy's heart
+vec3 lens(vec2 q, float seed) {
+  float r = length(q), ang = atan(q.y, q.x);
+  vec3 col = vec3(1.0, 0.82, 0.55) * (exp(-r / 0.06) * 0.8 + exp(-r * r / 0.0012) * 0.9);
+  float arc = exp(-pow((r - 0.45) / 0.024, 2.0));
+  float bright = 0.3 + 0.7 * pow(0.5 + 0.5 * cos(ang - seed * 6.28), 2.0);
+  float clump = 0.55 + 0.7 * noise(vec3(cos(ang) * 5.0, sin(ang) * 5.0, seed * 5.0));
+  col += vec3(0.45, 0.65, 1.0) * arc * bright * clump * 1.5;
+  for (int i = 0; i < 2; i++) {
+    float ai = seed * 6.28 + float(i) * PI;
+    vec2 c = vec2(cos(ai), sin(ai)) * 0.45;
+    col += vec3(0.7, 0.85, 1.0) * exp(-dot(q - c, q - c) / 0.0006) * (i == 0 ? 1.3 : 0.6);
+  }
+  return col * (1.0 + 0.25 * uBands.y);
+}
+
+// two stars round each other: a swollen orange giant losing a stream of gas to a small white-hot
+// star, which swirls it into a little disk
+vec3 binaryStar(vec2 q, float seed) {
+  float ph = uTime * 0.12 + seed * 6.28;
+  vec2 o = vec2(cos(ph), sin(ph) * 0.35);
+  vec2 A = -o * 0.2, B = o * 0.4;
+  float ra = length(q - A), rb = length(q - B);
+  float surf = 0.8 + 0.35 * noise(vec3((q - A) * 30.0, uTime * 0.2));
+  vec3 col = vec3(1.0, 0.52, 0.26) * (smoothstep(0.17, 0.155, ra) * surf * 1.3 * (0.6 + 0.4 * sqrt(max(0.0, 1.0 - ra * ra / 0.029))) + exp(-ra / 0.1) * 0.25);
+  col += vec3(0.82, 0.9, 1.0) * (exp(-rb * rb / 0.0004) * 2.5 + exp(-rb / 0.04) * 0.3) * (1.0 + 0.6 * uBands.z);
+  vec2 e = q - B; e.y /= 0.35;
+  float er = length(e);
+  col += vec3(0.7, 0.8, 1.0) * smoothstep(0.02, 0.04, er) * smoothstep(0.12, 0.05, er) * (0.5 + 0.3 * sin(atan(e.y, e.x) * 2.0 - uTime * 3.0));
+  vec2 ab = B - A;
+  float L = length(ab);
+  vec2 dir = ab / L, nrm = vec2(-dir.y, dir.x);
+  float t = clamp(dot(q - A, dir) / L, 0.0, 1.0);
+  vec2 path = A + ab * t + nrm * sin(t * PI) * 0.07;
+  float dd = length(q - path);
+  col += vec3(1.0, 0.6, 0.4) * exp(-pow(dd / (0.012 + 0.02 * (1.0 - t)), 2.0)) * smoothstep(0.35, 0.5, t) * smoothstep(1.0, 0.85, t) * 0.7 * (0.7 + 0.3 * sin(t * 30.0 - uTime * 3.0));
+  return col;
+}
+
+// pillars of creation: dark columns of dust standing in a glowing cloud, their edges lit by the
+// young stars above, a few new stars breaking out of their tips
+vec4 pillars(vec2 q, float seed) {
+  float m = smoothstep(1.0, 0.55, length(q * vec2(1.0, 0.8)));
+  float n = fbm(vec3(q * 2.5, seed * 3.0));
+  vec3 bg = mix(vec3(0.22, 0.55, 0.6), vec3(0.95, 0.68, 0.32), smoothstep(-0.4, 0.6, q.y + 0.4 * (n - 0.5)));
+  float glow = smoothstep(0.2, 0.75, n) * m;
+  vec3 col = bg * glow * 0.75;
+  float dens = 0.0, rim = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float x0 = (fi - 1.0) * 0.3 + (h11(fi + seed * 7.0) - 0.5) * 0.1;
+    float top = 0.1 + 0.4 * h11(fi * 3.1 + seed);
+    float wd = (0.06 + 0.04 * h11(fi * 5.3 + seed)) * (1.0 + 0.7 * clamp(top - q.y, 0.0, 1.0)) * (0.8 + 0.4 * noise(vec3(q.y * 9.0, fi, seed)));
+    float xd = abs(q.x - x0 - 0.05 * sin(q.y * 4.0 + fi));
+    vec2 tip = vec2(xd / wd, (q.y - top) / wd);
+    float body = smoothstep(1.0, 0.7, xd / wd) * step(q.y, top) + smoothstep(1.0, 0.7, length(tip)) * step(top, q.y);
+    body *= smoothstep(-1.0, -0.6, q.y);
+    dens = max(dens, body);
+    rim = max(rim, body * (1.0 - body) * 4.0 * smoothstep(top - 0.4, top + 0.05, q.y));
+  }
+  dens *= m;
+  col = col * (1.0 - dens) + vec3(0.04, 0.025, 0.02) * dens + vec3(1.0, 0.75, 0.5) * rim * m * 0.9;
+  col += vec3(0.9, 0.95, 1.0) * smoothstep(0.93, 1.0, noise(vec3(q * 40.0, seed))) * m * 1.2;
+  return vec4(col * (1.0 + 0.3 * uBands.y), dens * 0.9);
+}
+
+// a globular cluster: hundreds of thousands of old stars packed into a ball, golden, a few blue
+// stragglers, twinkling on the highs
+vec3 globular(vec2 q, float seed) {
+  float r = length(q);
+  vec3 col = vec3(1.0, 0.86, 0.66) * (exp(-r / 0.13) * 0.8 + exp(-r * r / 0.004) * 0.9);
+  vec2 g = q * 26.0;
+  vec2 id = floor(g), f = fract(g) - 0.5;
+  vec3 h = h33(vec3(id, seed * 50.0));
+  float dens = exp(-r * r / 0.18);
+  vec2 off = f - (h.yz - 0.5) * 0.6;
+  float s = step(1.0 - dens, h.x) * exp(-dot(off, off) / 0.02) * 1.6;
+  vec3 tint = mix(vec3(1.0, 0.75, 0.48), vec3(0.72, 0.84, 1.0), step(0.88, h.y));
+  col += tint * s * (0.5 + 0.9 * h.z) * (0.85 + 0.15 * sin(uTime * 3.0 + h.x * 40.0) + 0.5 * uBands.z);
+  return col;
+}
+
+// a total eclipse: the Moon's black disk over the Sun, the pearly corona streaming out longest
+// along the equator, red prominences on the rim, the diamond ring where the last light gets through
+vec4 eclipse(vec2 q, float seed) {
+  float r = length(q), R = 0.22, ang = atan(q.y, q.x);
+  float str = 0.5 + 0.5 * fbm(vec3(cos(ang) * 4.0, sin(ang) * 4.0, seed * 3.0 + r * 1.5));
+  float reach = 0.05 + 0.1 * abs(cos(ang)) * str;
+  vec3 col = vec3(0.86, 0.9, 1.0) * exp(-max(0.0, r - R) / reach) * step(R, r) * (0.5 + 0.6 * str);
+  col += vec3(1.0, 0.22, 0.3) * exp(-pow((r - R) / 0.007, 2.0)) * smoothstep(0.45, 0.85, noise(vec3(cos(ang) * 8.0, sin(ang) * 8.0, seed * 5.0))) * 1.4;
+  vec2 bead = R * vec2(cos(seed * 6.28 + 0.8), sin(seed * 6.28 + 0.8));
+  vec2 db = q - bead;
+  float d2 = dot(db, db);
+  col += vec3(1.0, 0.97, 0.9) * (exp(-d2 / 0.00025) * 3.0 + exp(-sqrt(d2) / 0.05) * 0.35);
+  col += vec3(1.0, 0.95, 0.9) * (exp(-abs(db.x) / 0.003) + exp(-abs(db.y) / 0.003)) * exp(-sqrt(d2) / 0.08) * 0.4;
+  float cover = smoothstep(R, R * 0.98, r);
+  return vec4(col * (1.0 + 0.25 * uBeat), cover);
+}
+
+// a supernova's remnant thousands of years on: a broken shell of thin glowing threads, red
+// hydrogen and teal oxygen, the bass rippling through them
+vec3 veil(vec2 q, float seed) {
+  float r = length(q), ang = atan(q.y, q.x);
+  float n = fbm(vec3(q * 3.0, seed * 4.0));
+  float shell = r + 0.32 * (n - 0.5) + 0.07 * (fbm(vec3(q * 9.0, seed * 2.0)) - 0.5);
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float rr = 0.5 + fi * 0.07;
+    float fil = exp(-pow((shell - rr) / (0.01 + 0.006 * fi), 2.0));
+    float part = smoothstep(0.42, 0.75, noise(vec3(cos(ang) * 3.0, sin(ang) * 3.0, fi * 3.0 + seed * 5.0))) * (0.6 + 0.6 * noise(vec3(q * 14.0, fi + seed)));
+    col += mix(vec3(1.0, 0.3, 0.35), vec3(0.3, 0.78, 0.95), fi / 2.0) * fil * part * (0.9 + 0.5 * uBands.x);
+  }
+  col += vec3(0.3, 0.5, 0.8) * exp(-pow((r - 0.5) / 0.2, 2.0)) * 0.08 * n;
+  return col;
+}
+
+// a dark nebula: a cloud of cold dust rising black against glowing red hydrogen, its edge lit
+vec4 darkNebula(vec2 q, float seed) {
+  float m = smoothstep(1.0, 0.55, length(q));
+  float n = fbm(vec3(q * 2.5, seed * 6.0));
+  vec3 glow = vec3(0.88, 0.2, 0.24) * smoothstep(0.28, 0.72, n) * m;
+  float d = fbm(vec3(q * 3.5 + 3.0, seed * 2.0)) - q.y * 0.6 - 0.3;
+  float dark = smoothstep(0.42, 0.56, d);
+  float rim = smoothstep(0.34, 0.46, d) * (1.0 - dark);
+  vec3 col = glow * (1.0 - dark) + vec3(1.0, 0.55, 0.45) * rim * m * 0.55;
+  col += vec3(0.85, 0.9, 1.0) * exp(-dot(q - vec2(0.25, 0.3), q - vec2(0.25, 0.3)) / 0.0004) * 1.6 * m;
+  return vec4(col * (1.0 + 0.35 * uBands.y), dark * m * 0.95);
+}
+
 void main() {
   float y = uRes.y - gl_FragCoord.y;
   float x = gl_FragCoord.x;
@@ -695,7 +844,15 @@ void main() {
       else if (k < 14.5) wc = andromeda(q, seed);
       else if (k < 15.5) wc = magnetar(q, seed);
       else if (k < 16.5) wc = nebulaBig(q, seed);
-      else { cv = asteroids(q, seed, uWonderB[i].z * 3.0); wc = cv.rgb; }
+      else if (k < 17.5) { cv = asteroids(q, seed, uWonderB[i].z * 3.0); wc = cv.rgb; }
+      else if (k < 18.5) wc = quasar(q, seed);
+      else if (k < 19.5) wc = lens(q, seed);
+      else if (k < 20.5) wc = binaryStar(q, seed);
+      else if (k < 21.5) { cv = pillars(q, seed); wc = cv.rgb; }
+      else if (k < 22.5) wc = globular(q, seed);
+      else if (k < 23.5) { cv = eclipse(q, seed); wc = cv.rgb; }
+      else if (k < 24.5) wc = veil(q, seed);
+      else { cv = darkNebula(q, seed); wc = cv.rgb; }
       // what is solid hides the stars behind it
       col *= 1.0 - cv.a * a;
       col += wc * a;
@@ -775,6 +932,14 @@ const WONDERS: { name: string; size: [number, number]; el: [number, number]; wei
   { name: 'magnetar', size: [0.05, 0.07], el: [0.08, 0.22], weight: 0.9 },
   { name: 'great nebula', size: [0.1, 0.14], el: [0.08, 0.22], weight: 1.1 },
   { name: 'asteroid field', size: [0.13, 0.18], el: [0.06, 0.18], weight: 0.8, upright: true },
+  { name: 'quasar', size: [0.06, 0.09], el: [0.1, 0.24], weight: 0.9 },
+  { name: 'gravitational lens', size: [0.06, 0.08], el: [0.1, 0.24], weight: 0.8 },
+  { name: 'binary star', size: [0.06, 0.08], el: [0.08, 0.22], weight: 0.9 },
+  { name: 'pillars of creation', size: [0.12, 0.16], el: [0.08, 0.18], weight: 0.9, upright: true },
+  { name: 'globular cluster', size: [0.06, 0.09], el: [0.1, 0.25], weight: 0.8 },
+  { name: 'total eclipse', size: [0.1, 0.13], el: [0.05, 0.14], weight: 0.5, upright: true },
+  { name: 'supernova remnant', size: [0.1, 0.14], el: [0.08, 0.22], weight: 0.9 },
+  { name: 'dark nebula', size: [0.11, 0.15], el: [0.07, 0.2], weight: 0.8, upright: true },
 ];
 /** How often each kind was shown this drive: the ones seen least come first. */
 const seen = new Map<number, number>();

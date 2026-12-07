@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { AstraCarLayer } from './carLayer';
 import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset, roundCorners } from './geo';
 import { space, spaceLayer, stepSpace } from './space';
-import { particleLayer, ringLayer, scene, stepBeatRings, stepParticles } from './sceneLayers';
+import { particleLayer, ringLayer, scene, stepParticles } from './sceneLayers';
 import { smoothLine, smoothTile, tileOfUrl, XY } from './smooth';
 import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
@@ -263,27 +263,7 @@ function pulseNeon(now: number, dt: number): void {
   map.setPaintProperty('astra-neon', 'line-opacity', target * 0.55);
 }
 
-/**
- * Ad Astra: the city lights up with the music. The map's light (one uniform for every building, no
- * tile is touched) swells red on each kick and dies away; the mids warm it a little.
- */
 const LIGHT_BASE = { anchor: 'viewport' as const, position: [1.4, 210, 55] as [number, number, number], color: '#ffd8d0', intensity: 0.55 };
-let lightEnv = 0, lightShown = 0, lightAt = 0;
-function pulseBuildings(now: number, dt: number): void {
-  const k = space.active;
-  lightEnv = Math.max(space.beat * k, lightEnv * Math.exp(-dt / 0.3));
-  const target = Math.min(1, lightEnv * (0.6 + 0.4 * space.level) + space.bands[1] * 0.12 * k);
-  if (Math.abs(target - lightShown) < 0.02 || now - lightAt < 40) return;
-  lightShown = target < 0.01 ? 0 : target; lightAt = now;
-  // the time of day's own light (updateAmbient), warmed towards Astra red and a little stronger
-  const base = AMBIENT_LOOK[ambient ?? 'night'].light;
-  const hex = String(base.color);
-  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  const red = [0xff, 0x30, 0x20];
-  const t = lightShown * 0.75;
-  const color = `rgb(${c.map((v, i) => Math.round(v + (red[i] - v) * t)).join(',')})`;
-  try { map.setLight({ ...base, color, intensity: base.intensity + 0.22 * lightShown }); } catch { /* style not ready */ }
-}
 
 /**
  * Solid buildings, except one standing between the camera and the car: then they go see-through
@@ -476,8 +456,8 @@ function addOwnLayers(): void {
 
   // the veil: fades the map to black around the car (the car layer draws over it) for a scene
   map.addLayer({ id: 'veil', type: 'background', paint: { 'background-color': '#000000', 'background-opacity': 0 } });
-  // the distance fog, by real distance (rings around the camera against the buildings' depth), and
-  // the beat's light rings; then the falling stars and the dust, in the scene; all under the car
+  // the distance fog, by real distance (rings around the camera against the buildings' depth);
+  // then the falling stars and the dust, in the scene; all under the car
   map.addLayer(ringLayer);
   map.addLayer(particleLayer);
   // space goes under the streets and buildings: the first layer after the map's background
@@ -499,9 +479,16 @@ function smoothTiles(): void {
   smoothRegistered = true;
   maplibregl.addProtocol('astrasmooth', async (params: any, abort: AbortController) => {
     const url = String(params.url).slice('astrasmooth://'.length);
-    const res = await fetch(url, { signal: abort.signal });
-    if (!res.ok) throw new Error(`tile ${res.status}`);
-    const data = await res.arrayBuffer();
+    // a plain Error only: MapLibre hands it to its worker, and a DOMException (an aborted fetch,
+    // a tile moved off screen) cannot be sent there
+    let data: ArrayBuffer;
+    try {
+      const res = await fetch(url, { signal: abort.signal });
+      if (!res.ok) throw new Error(`tile ${res.status}`);
+      data = await res.arrayBuffer();
+    } catch (e) {
+      throw new Error(String((e as Error)?.message ?? e));
+    }
     const t = tileOfUrl(url);
     return { data: t ? smoothTile(data, t.z, t.lat) : data };
   });
@@ -728,9 +715,7 @@ function frame(now: number): void {
   updateSpace(now, dt);
   scene.car = car.pos; scene.heading = car.heading; scene.speed = car.speed;
   stepParticles(now);
-  stepBeatRings(now);
   stepDrop(now, dt);
-  pulseBuildings(now, dt);
   updateXray(now, dt);
   map.triggerRepaint();
   requestAnimationFrame(frame);
@@ -756,7 +741,7 @@ function setZoomBias(b: number): void {
 /** The zoom the speed asks for, before the driver's own: a little further out the faster, not much. */
 function baseZoomTarget(): number {
   const v = car.speed;
-  return stopped ? prefs.zoomSlow + 0.3 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast) * 0.55;
+  return stopped ? prefs.zoomSlow + 0.3 : prefs.zoomSlow + 0.3 - 0.3 * Math.min(1, v / 8) - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast) * 0.55;
 }
 
 /**
@@ -799,7 +784,8 @@ function followCamera(dt: number): void {
   const mini = frameKind === 'minimap';
   accelSeen += (Math.max(-4, Math.min(4, car.accel)) - accelSeen) * (1 - Math.exp(-dt / 0.5));
   const acc = Math.abs(accelSeen) < 0.25 ? 0 : accelSeen - Math.sign(accelSeen) * 0.25;
-  const lurch = mini ? 0 : Math.max(-0.28, Math.min(0.28, -acc * 0.08));
+  // only ever back: speeding up it falls back, braking lets it come back in, never past the rest view
+  const lurch = mini ? 0 : Math.max(-0.28, Math.min(0, -acc * 0.08));
   const w = 2.6;
   accelZoomV += (w * w * (lurch - accelZoom) - 2 * w * accelZoomV) * dt;
   accelZoom += accelZoomV * dt;
@@ -827,7 +813,9 @@ function followCamera(dt: number): void {
   const center = offset(car.pos, camBearing, camOffsetM);
   const h = map.getContainer().clientHeight;
   // the car in the lower third, the road ahead filling the screen
-  map.jumpTo({ center, zoom: camZoom + (mini ? 0 : accelZoom + dropZoom), bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } });
+  // the closest the camera comes is where it stands with the car at rest (and the driver's own zoom)
+  const driveZoom = mini ? camZoom : Math.min(prefs.zoomSlow + 0.3 + zoomBias, camZoom + accelZoom);
+  map.jumpTo({ center, zoom: driveZoom + (mini ? 0 : dropZoom), bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } });
 }
 
 function setView(next: View): void {

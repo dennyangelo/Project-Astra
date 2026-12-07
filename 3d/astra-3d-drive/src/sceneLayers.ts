@@ -10,8 +10,6 @@
 //  - Fog: the far streets and buildings fade into the night by their real distance. Rings of thin
 //    fog around the camera, every ~60 m from 280 m out: a ring only darkens what is behind it (the
 //    depth test), so a near tower stays clear and a far one goes dark, from its foot to its top.
-//  - The beat (Ad Astra): on a hard kick a low ring of red light runs out from the car through the
-//    streets, in front of what is behind it, hidden by what is in front.
 //
 // Every position is in local metres around the car (x east, y north, z up); the map's matrix and
 // the step from metres to mercator are folded together on the CPU in float64 (as carLayer does).
@@ -309,7 +307,7 @@ export const particleLayer: maplibregl.CustomLayerInterface = {
   },
 };
 
-// ---- fog rings and beat rings --------------------------------------------------------------------
+// ---- fog rings --------------------------------------------------------------------
 
 const SEG = 64;
 const R_VS = `attribute vec3 aCyl; // cos, sin, 0 bottom / 1 top
@@ -338,22 +336,6 @@ const loc: Record<string, WebGLUniformLocation | null> = {};
 const FOG_NEAR = 280, FOG_FAR = 820, FOG_RINGS = 8;
 function fogCurve(d: number): number { return smooth(FOG_NEAR - 40, FOG_FAR, d); }
 
-interface Ring { born: number; strength: number }
-const beatRings: Ring[] = [];
-let lastBeatR = 0;
-let lastRingAt = 0;
-
-/** Per frame: a ring of light out from the car on a hard kick (Ad Astra, music loud enough). */
-export function stepBeatRings(now: number): void {
-  const kick = space.beat > 0.8 && lastBeatR <= 0.8;
-  lastBeatR = space.beat;
-  if (kick && space.active > 0.5 && space.level > 0.45 && now - lastRingAt > 450 && beatRings.length < 4) {
-    lastRingAt = now;
-    beatRings.push({ born: now, strength: 0.5 + 0.5 * space.level });
-  }
-  for (let i = beatRings.length - 1; i >= 0; i--) if (now - beatRings[i].born > 3200) beatRings.splice(i, 1);
-}
-
 export const ringLayer: maplibregl.CustomLayerInterface = {
   id: 'astra-depth-fog', type: 'custom', renderingMode: '3d',
   onAdd(_m, gl) {
@@ -370,8 +352,7 @@ export const ringLayer: maplibregl.CustomLayerInterface = {
   },
   render(gl, args: any) {
     if (!rProg || !scene.car) return;
-    const fogOn = scene.fogK > 0.003;
-    if (!fogOn && !beatRings.length) return;
+    if (scene.fogK <= 0.003) return;
     const f = frameFor(args, scene.car);
     if (!f) return;
     gl.useProgram(rProg);
@@ -386,7 +367,7 @@ export const ringLayer: maplibregl.CustomLayerInterface = {
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.STENCIL_TEST);
     gl.enable(gl.BLEND);
-    if (fogOn) {
+    {
       // centred under the eye: a ring is "this far from where you look from"
       gl.uniform2f(loc.uC, f.eye[0], f.eye[1]);
       gl.uniform3f(loc.uColor, scene.fogRgb[0], scene.fogRgb[1], scene.fogRgb[2]);
@@ -404,24 +385,6 @@ export const ringLayer: maplibregl.CustomLayerInterface = {
         if (share < 0.002) continue;
         gl.uniform1f(loc.uR, r);
         gl.uniform1f(loc.uA, share);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2);
-      }
-    }
-    if (beatRings.length) {
-      const now = performance.now();
-      gl.uniform2f(loc.uC, 0, 0);
-      gl.blendFunc(gl.ONE, gl.ONE);
-      gl.uniform3f(loc.uColor, 1.0, 0.16, 0.08);
-      gl.uniform1f(loc.uTop, 14);
-      gl.uniform1f(loc.uFade, 0.0);
-      for (const ring of beatRings) {
-        const t = (now - ring.born) / 1000;
-        // out fast, slowing, fading as it goes
-        const r = 12 + 420 * (1 - Math.exp(-t / 1.1));
-        const k = Math.exp(-t / 0.9) * ring.strength * 0.32 * space.active;
-        if (k < 0.004) continue;
-        gl.uniform1f(loc.uR, r);
-        gl.uniform1f(loc.uA, k);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2);
       }
     }
