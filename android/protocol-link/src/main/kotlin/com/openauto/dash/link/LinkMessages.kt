@@ -589,7 +589,9 @@ data class NowPlaying(
     val durationMs: Long = 0,
     val artKey: Int = 0,
     val artJpeg: String? = null,
-    val positionMs: Long = 0
+    val positionMs: Long = 0,
+    /** The YouTube video of the track (YouTube / YouTube Music), empty when unknown: the car's cover can play it. */
+    val videoId: String = ""
 ) : LinkMessage
 
 /**

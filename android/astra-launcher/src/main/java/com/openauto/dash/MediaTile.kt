@@ -165,6 +165,8 @@ internal fun MediaCard(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
+                        // the track's video over its cover, where there is one (small: a small stream)
+                        AlbumVideoLayer(mediaState, Modifier.fillMaxSize())
                     } else {
                         Icon(
                             imageVector = Icons.Filled.MusicNote,

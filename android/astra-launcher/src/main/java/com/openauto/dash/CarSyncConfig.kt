@@ -193,6 +193,8 @@ object CarSyncConfig {
         // it again would restart it, buffer it again and take seconds. Put that player where the
         // phone is instead, and start it when it was paused: the cast then feels like one player.
         val media = CarMediaController.shared(context)
+        // its video for the album cover (where the cover shows it)
+        if (msg.url.isNotBlank()) AlbumVideo.castOpened(msg.title, msg.url)
         if (castAlreadyShown(media.shownPackage(), media.mediaState.value.title, targetPkg, msg.title)) {
             media.controlPackage(targetPkg, "control_play", msg.positionMs)
             syncScope.launch {
@@ -209,6 +211,13 @@ object CarSyncConfig {
         }
         if (isYoutube && MediaMapStage.youtubeTheaterEnabled(context)) {
             MediaMapStage.openYouTube(context, url = finalUrl, query = query, title = msg.title)
+            return
+        }
+        // The app already runs here (the cast is on, the next song came): the song goes to its player
+        // through its media session, in the background. Opening the link again brought the app to
+        // the front for every next song, over whatever the driver was looking at.
+        if (media.playInBackground(targetPkg, finalUrl, query)) {
+            syncAfterStart(context, media, targetPkg, msg.positionMs)
             return
         }
         val launchIntent = if (finalUrl.isNotBlank()) {
@@ -231,29 +240,7 @@ object CarSyncConfig {
         }
 
         val launched = runCatching { context.startActivity(launchIntent); true }.getOrDefault(false)
-        if (launched) {
-            syncScope.launch {
-                var synced = false
-                repeat(10) {
-                    delay(500L)
-                    withContext(Dispatchers.Main) {
-                        val posNow = media.positionMsFor(targetPkg)
-                        if (msg.positionMs >= 3_000L && kotlin.math.abs(posNow - msg.positionMs) > CAST_SYNC_MS) {
-                            media.controlPackage(targetPkg, "control_seek", msg.positionMs)
-                        }
-                        if (media.controlPackage(targetPkg, "control_play")) {
-                            synced = true
-                        }
-                    }
-                    if (synced && it >= 2) return@launch
-                }
-                if (!synced) {
-                    val am = context.getSystemService(android.media.AudioManager::class.java) ?: return@launch
-                    am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
-                    am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
-                }
-            }
-        }
+        if (launched) syncAfterStart(context, media, targetPkg, msg.positionMs)
         if (!launched && query.isNotBlank()) {
             val webUrl = if (isYtMusic) {
                 "https://music.youtube.com/search?q=${Uri.encode(query)}"
@@ -275,6 +262,29 @@ object CarSyncConfig {
                         }
                     )
                 }
+            }
+        }
+    }
+
+    /** After a start: the player put where the phone is, and playing (a few tries while it loads). */
+    private fun syncAfterStart(context: Context, media: CarMediaController, targetPkg: String, positionMs: Long) {
+        syncScope.launch {
+            var synced = false
+            repeat(10) {
+                delay(500L)
+                withContext(Dispatchers.Main) {
+                    val posNow = media.positionMsFor(targetPkg)
+                    if (positionMs >= 3_000L && kotlin.math.abs(posNow - positionMs) > CAST_SYNC_MS) {
+                        media.controlPackage(targetPkg, "control_seek", positionMs)
+                    }
+                    if (media.controlPackage(targetPkg, "control_play")) synced = true
+                }
+                if (synced && it >= 2) return@launch
+            }
+            if (!synced) {
+                val am = context.getSystemService(android.media.AudioManager::class.java) ?: return@launch
+                am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
+                am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY))
             }
         }
     }

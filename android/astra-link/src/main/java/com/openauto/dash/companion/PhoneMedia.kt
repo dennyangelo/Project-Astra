@@ -247,7 +247,10 @@ object PhoneMedia {
             playing = isPlaying,
             durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L,
             artKey = artKey,
-            positionMs = positionMs
+            positionMs = positionMs,
+            // YouTube / YouTube Music name the video in the media id: the car's cover can play it
+            videoId = meta?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.trim()
+                ?.takeIf { (c?.packageName in YOUTUBE_PAIR) && it.matches(Regex("[A-Za-z0-9_-]{11}")) }.orEmpty()
         )
         // The position alone moves constantly: only a real change (or a seek
         // big enough to see on the unit's bar) is worth a message.

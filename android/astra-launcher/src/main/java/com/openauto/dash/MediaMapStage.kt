@@ -17,6 +17,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -282,6 +284,20 @@ object MediaMapStage {
         Log.i(TAG, "Cycled stage mode -> ${_mode.value}")
     }
 
+    /**
+     * The three screens one swipe up apart (from the middle of the screen): Home, the GTA map
+     * (the cover or video with the round map), the album cover (or video) on its own, and back Home.
+     * The full map stays one tap on the round map away.
+     */
+    fun cycleHome(context: Context) {
+        when {
+            !_active.value -> openMediaStage(context)
+            _mode.value == StageMode.VIDEO_GTA_MINIMAP -> setMode(context, StageMode.FULLSCREEN_VIDEO)
+            else -> close(context)
+        }
+        Log.i(TAG, "Swipe up -> ${if (_active.value) _mode.value.name else "HOME"}")
+    }
+
     fun setMode(context: Context, mode: StageMode) {
         _alertExpanded.value = false
         _mode.value = mode
@@ -368,9 +384,22 @@ object MediaMapStage {
 
 @Composable
 internal fun MediaMapStageOverlay(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
     val active by MediaMapStage.active.collectAsState()
-    if (!active) return
+    // in and out with a soft rise and fade (a swipe up moves between Home and the stage): no cut
+    AnimatedVisibility(
+        visible = active,
+        enter = fadeIn(tween(320)) + slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 10 },
+        exit = fadeOut(tween(260)) + slideOutVertically(tween(300, easing = FastOutSlowInEasing)) { -it / 12 },
+        modifier = modifier,
+    ) {
+        StageContent(Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun StageContent(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val active = true
 
     val mode by MediaMapStage.mode.collectAsState()
     val videoZoom by MediaMapStage.videoZoom.collectAsState()
@@ -678,15 +707,21 @@ private fun FullscreenAlbumArtworkBackdrop(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.padding(horizontal = 36.dp)
             ) {
-                Image(
-                    bitmap = art.asImageBitmap(),
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
+                Box(
+                    Modifier
                         .size(280.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .border(1.5.dp, Color(0xAAFF1A12), RoundedCornerShape(24.dp))
-                )
+                ) {
+                    Image(
+                        bitmap = art.asImageBitmap(),
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // the track's video in the cover's place, where there is one
+                    AlbumVideoLayer(media, Modifier.fillMaxSize())
+                }
                 Text(
                     text = title,
                     color = Color.White,

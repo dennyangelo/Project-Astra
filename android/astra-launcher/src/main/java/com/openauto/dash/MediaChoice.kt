@@ -76,14 +76,23 @@ internal object MediaChoice {
 
     fun label(pkg: String): String = if (pkg == YT_MUSIC) "YouTube Music" else "YouTube"
 
-    /** From [CarMediaController]'s every pick: both playing at once means the newer one waits. */
+    /**
+     * From [CarMediaController]'s every pick: both playing at once means the one opened last wins
+     * and the other pauses (here and on the phone): no question, the driver just opened it.
+     */
     fun observe(context: Context, views: List<SessionView>) {
         val playing = views.filter { it.mood == SessionMood.PLAYING && it.pkg in FAMILY }.mapNotNull { it.pkg }.distinct()
         if (playing.size == 1) { lastAlone = playing[0]; return }
-        if (_ask.value != null) return
         val (old, newcomer) = held(playing, lastAlone) ?: return
-        CarMediaController.shared(context).controlPackage(newcomer, "pause")
-        _ask.value = Ask(old, newcomer)
+        switchTo(context, newcomer, old)
+    }
+
+    /** [keep] goes on, [other] pauses; the phone is told, so its copy of [other] pauses too. */
+    private fun switchTo(context: Context, keep: String, other: String) {
+        CarMediaController.shared(context).controlPackage(other, "pause")
+        lastAlone = keep
+        _chosen.value = keep
+        runCatching { PhoneLink.send(com.openauto.dash.link.MediaChosen(keep)) }
     }
 
     /**
@@ -101,12 +110,12 @@ internal object MediaChoice {
      * Before something (a cast from the phone) starts [pkg]: true when it may start now; false
      * when the other one is playing, in which case Astra asks and runs [start] if [pkg] is chosen.
      */
-    fun mayStart(context: Context, pkg: String, start: () -> Unit): Boolean {
+    fun mayStart(context: Context, pkg: String, @Suppress("UNUSED_PARAMETER") start: () -> Unit): Boolean {
         if (pkg !in FAMILY) return true
         val other = FAMILY.first { it != pkg }
-        if (!CarMediaController.shared(context).isPlaying(other)) return true
-        _ask.value = Ask(other, pkg, start)
-        return false
+        // the one opened last wins: the cast moves over to it, the other pauses
+        if (CarMediaController.shared(context).isPlaying(other)) switchTo(context, pkg, other)
+        return true
     }
 
     fun choose(context: Context, keep: String) {

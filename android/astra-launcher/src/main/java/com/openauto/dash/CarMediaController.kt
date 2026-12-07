@@ -37,7 +37,9 @@ data class MediaState(
      */
     val station: String = "",
     /** Package name of the active media session (used to distinguish YouTube video vs audio apps). */
-    val packageName: String = ""
+    val packageName: String = "",
+    /** The session's media id (YouTube / YouTube Music: the video's id), empty when none. */
+    val mediaId: String = ""
 )
 
 /**
@@ -332,7 +334,8 @@ class CarMediaController(private val context: Context) {
             artwork = artworkFor(track, metadata?.artwork() ?: metadata?.artworkFromUri())
                 ?: HeadUnitMedia.phone?.art?.takeIf { controller.packageName == HeadUnitMedia.BT_PACKAGE },
             station = station,
-            packageName = controller.packageName
+            packageName = controller.packageName,
+            mediaId = metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID).orEmpty()
         ))
     }
 
@@ -717,6 +720,25 @@ class CarMediaController(private val context: Context) {
         controllerFor(packageName)?.heardPlayback()?.state == PlaybackState.STATE_PLAYING
 
     /** Sends a direct transport command (play, pause, seek, next, prev) to [packageName]'s session. */
+    /**
+     * Starts [url] (or, failing that, a search for [query]) in [packageName]'s player through its
+     * media session: the app plays it where it runs, in the background, instead of coming to the
+     * front as an opened link does. False when the app has no session here or takes neither.
+     */
+    fun playInBackground(packageName: String, url: String, query: String): Boolean {
+        val c = controllerFor(packageName) ?: return false
+        val actions = c.heardPlayback()?.actions ?: c.playbackState?.actions ?: 0L
+        val controls = c.transportControls
+        return runCatching {
+            when {
+                url.isNotBlank() && actions and PlaybackState.ACTION_PLAY_FROM_URI != 0L -> controls.playFromUri(android.net.Uri.parse(url), android.os.Bundle())
+                query.isNotBlank() && actions and PlaybackState.ACTION_PLAY_FROM_SEARCH != 0L -> controls.playFromSearch(query, android.os.Bundle())
+                else -> return false
+            }
+            true
+        }.getOrDefault(false)
+    }
+
     fun controlPackage(packageName: String?, action: String, positionMs: Long = 0L): Boolean {
         val c = controllerFor(packageName) ?: return false
         val controls = c.transportControls

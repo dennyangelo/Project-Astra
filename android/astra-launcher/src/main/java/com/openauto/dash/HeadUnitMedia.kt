@@ -123,7 +123,9 @@ object HeadUnitMedia {
         val artKey: Int,
         val art: Bitmap?,
         val positionMs: Long = 0L,
-        val atMs: Long = 0L
+        val atMs: Long = 0L,
+        /** The track's YouTube video, when the phone knows it (its cover can play it). */
+        val videoId: String = ""
     )
 
     @Volatile var phone: PhoneTrack? = null
@@ -145,7 +147,8 @@ object HeadUnitMedia {
             PhoneTrack(
                 it, message.artist, message.album, message.playing, message.durationMs, message.artKey, art,
                 positionMs = message.positionMs.coerceAtLeast(0L),
-                atMs = SystemClock.elapsedRealtime()
+                atMs = SystemClock.elapsedRealtime(),
+                videoId = message.videoId
             )
         }
         main.post { tell() }

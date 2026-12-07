@@ -332,7 +332,8 @@ open class MainActivity : ComponentActivity() {
                     // Android can say "multi-window" while Dashwheel still has the whole width: a
                     // split the firmware left half done kept the split's layout, its swap button
                     // and its edit limits on a full screen. Only a pane that really is narrow counts.
-                    Box(Modifier.fillMaxSize()) {
+                    // a quick swipe up from the middle: Home → GTA map → album cover → Home
+                    Box(Modifier.fillMaxSize().homeSwipeUp { MediaMapStage.cycleHome(this@MainActivity) }) {
                         AutomotiveDashboard(inSplitMode = inMultiWindow.value && isNarrowPane(config.screenWidthDp, config.screenHeightDp))
                         SafeModeBanner(Modifier.align(Alignment.TopCenter))
                         MediaMapStageOverlay(Modifier.fillMaxSize())
