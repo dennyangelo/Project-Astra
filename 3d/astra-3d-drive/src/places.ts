@@ -10,7 +10,7 @@ import maplibregl, { Map as MlMap } from 'maplibre-gl';
 import * as THREE from 'three';
 import type { AstraCarLayer } from './carLayer';
 import { LngLat, distanceM, offset, bearingDeg } from './geo';
-import { overpass } from './overpass';
+import { hoursKnown, hoursOf, lookupHours, osmKeyOfFeature } from './osm';
 
 interface Cat { id: string; glyph: string; color: string; label: string; classes?: string[]; subclasses?: string[] }
 
@@ -99,11 +99,30 @@ export function initPlaces(opts: { map: MlMap; car: AstraCarLayer; log: (m: stri
       'text-color': '#e8e8ec', 'text-halo-color': '#000000', 'text-halo-width': 1.4,
     },
   } as any, opts.before);
+  // each place's status and distance over its icon, while looking around ("Open tot 22:00 · 450 m")
+  map.addSource('astra-poi-status', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'astra-poi-status', type: 'symbol', source: 'astra-poi-status', minzoom: 14,
+    layout: {
+      visibility: 'none',
+      // over the icon (its name is under it), for the icons shown only, never pushing one away
+      'text-field': ['get', 't'], 'text-font': ['Noto Sans Regular'], 'text-size': 11,
+      'text-anchor': 'bottom', 'text-offset': [0, -1.45], 'text-max-width': 14,
+      'text-allow-overlap': true, 'text-ignore-placement': true,
+      'text-pitch-alignment': 'viewport', 'text-rotation-alignment': 'viewport',
+    },
+    paint: {
+      'text-color': ['get', 'c'], 'text-halo-color': '#000000', 'text-halo-width': 1.6,
+      'text-opacity': 0, 'text-opacity-transition': { duration: 450, delay: 0 },
+    },
+    // under the icons: they are placed first, a status that does not fit next to them goes
+  } as any, 'astra-poi');
+  map.on('moveend', () => { if (exploring) scheduleStatuses(); });
   map.on('click', 'astra-poi', (e: any) => {
     const f = e.features?.[0];
     if (!f) return;
     const p = (f.geometry?.coordinates ?? [e.lngLat.lng, e.lngLat.lat]) as LngLat;
-    open(p, f.properties ?? {});
+    open(p, f.properties ?? {}, osmKeyOfFeature(f.id));
   });
   // a tap next to any icon closes what is open
   map.on('click', (e: any) => {
@@ -120,13 +139,19 @@ export function setExplore(on: boolean): void {
   if (!map?.getLayer('astra-poi') || exploring === on) return;
   exploring = on;
   clearTimeout(hideTimer);
-  if (on) map.setLayoutProperty('astra-poi', 'visibility', 'visible');
+  if (on) { map.setLayoutProperty('astra-poi', 'visibility', 'visible'); map.setLayoutProperty('astra-poi-status', 'visibility', 'visible'); }
   map.setPaintProperty('astra-poi', 'icon-opacity', on ? 1 : 0);
   map.setPaintProperty('astra-poi', 'text-opacity', on ? 1 : 0);
+  map.setPaintProperty('astra-poi-status', 'text-opacity', on ? 1 : 0);
+  if (on) scheduleStatuses();
   if (!on) {
     closePopup();
     // hidden once faded: the symbols are placed again every frame of a pitched view (costly)
-    hideTimer = window.setTimeout(() => { if (!exploring) map.setLayoutProperty('astra-poi', 'visibility', 'none'); }, 500);
+    hideTimer = window.setTimeout(() => {
+      if (exploring) return;
+      map.setLayoutProperty('astra-poi', 'visibility', 'none');
+      map.setLayoutProperty('astra-poi-status', 'visibility', 'none');
+    }, 500);
   }
 }
 
@@ -145,13 +170,22 @@ function closePopup(): void {
 
 function escHtml(s: string): string { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!)); }
 
-function open(p: LngLat, props: Record<string, any>): void {
+/** A distance as one reads it: 80 m, 450 m, 1,2 km, 14 km. */
+export function fmtDist(m: number): string {
+  if (m < 950) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
+  return m < 9500 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(m / 1000)} km`;
+}
+
+/** The car's distance to [p], as text; '' while the car's place is not known. */
+export function distText(p: LngLat): string { return car?.pos ? fmtDist(distanceM(car.pos, p)) : ''; }
+
+function open(p: LngLat, props: Record<string, any>, key: string | null = null): void {
   closePopup();
   const c = catOf(props.class, props.subclass) ?? CATS[0];
   const name = String(props['name:nl'] || props.name || c.label);
   const el = document.createElement('div');
   el.className = 'poi-card';
-  el.innerHTML = `<div class="poi-head"><canvas width="64" height="64"></canvas><div class="poi-txt"><b>${escHtml(name)}</b><span class="poi-kind">${escHtml(c.label)}</span></div></div>
+  el.innerHTML = `<div class="poi-head"><canvas width="64" height="64"></canvas><div class="poi-txt"><b>${escHtml(name)}</b><span class="poi-kind">${escHtml([c.label, distText(p)].filter(Boolean).join(' · '))}</span></div></div>
     <div class="poi-hours"><span class="poi-now">Openingstijden laden…</span><div class="poi-week"></div></div>
     <div class="poi-go">Route</div>`;
   el.querySelector('canvas')!.getContext('2d')!.drawImage(badge(c), 0, 0);
@@ -159,7 +193,7 @@ function open(p: LngLat, props: Record<string, any>): void {
   el.addEventListener('click', (ev) => { ev.stopPropagation(); el.classList.toggle('week'); });
   popup = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -18] }).setLngLat(p).addTo(map);
   requestAnimationFrame(() => el.classList.add('open'));
-  void hoursFor(p, name).then((h) => {
+  void hoursOf(key).then((h) => {
     if (!el.isConnected) return;
     const now = el.querySelector('.poi-now') as HTMLElement;
     if (!h) { now.textContent = 'Openingstijden niet bekend'; now.className = 'poi-now'; return; }
@@ -171,25 +205,6 @@ function open(p: LngLat, props: Record<string, any>): void {
 }
 
 // ---- opening hours -----------------------------------------------------------------------------
-
-const hoursCache = new Map<string, Promise<string | null>>();
-
-/** The OSM opening_hours of the place called [name] at [p], or null. Asked once per place. */
-function hoursFor(p: LngLat, name: string): Promise<string | null> {
-  const key = `${name}|${p[0].toFixed(4)},${p[1].toFixed(4)}`;
-  let got = hoursCache.get(key);
-  if (!got) {
-    got = (async () => {
-      const q = `[out:json][timeout:8];nwr(around:70,${p[1]},${p[0]})["name"=${JSON.stringify(name)}];out tags center 4;`;
-      const j = await overpass(q, 10000);
-      if (!j) { log('places: no Overpass answer'); hoursCache.delete(key); return null; }
-      const withHours = (j.elements ?? []).find((e: any) => e.tags?.opening_hours);
-      return withHours?.tags?.opening_hours ?? null;
-    })();
-    hoursCache.set(key, got);
-  }
-  return got;
-}
 
 const OSM_DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const NL_DAYS = ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'];
@@ -260,6 +275,61 @@ export function statusOf(raw: string, now: Date): { open: boolean | null; text: 
     if (next) return { open: false, text: `Gesloten · opent ${k === 0 ? '' : k === 1 ? 'morgen ' : NL_DAYS[day] + ' '}om ${hhmm(next[0])}` };
   }
   return { open: false, text: 'Gesloten' };
+}
+
+/**
+ * A place's status in a few words, as Google Maps says it: open (and till when), closing soon (within
+ * the hour), or closed. [cls] colours it. null without usable hours.
+ */
+export function shortStatus(raw: string | null | undefined, now: Date): { cls: 'open' | 'soon' | 'closed'; text: string } | null {
+  if (!raw) return null;
+  const w = parseHours(raw);
+  if (!w) return null;
+  const d = (now.getDay() + 6) % 7;
+  const m = now.getHours() * 60 + now.getMinutes();
+  const closes = (b: number, endM: number) => (endM - m <= 60 ? { cls: 'soon' as const, text: `Sluit bijna · ${hhmm(b)}` } : { cls: 'open' as const, text: `Open tot ${hhmm(b)}` });
+  for (const [a, b] of w[d]) if (m >= a && m < b) return b - a >= 1440 ? { cls: 'open', text: 'Open 24 uur' } : closes(b, b);
+  for (const [, b] of w[(d + 6) % 7]) if (b > 1440 && m < b - 1440) return closes(b, b - 1440);
+  return { cls: 'closed', text: statusOf(raw, now).text };
+}
+
+/** Status colours: green open, amber closing soon, red closed. */
+export const STATUS_COLOR = { open: '#3ddc84', soon: '#ffb020', closed: '#ff5a4f' } as const;
+
+// ---- the statuses on the map while looking around ---------------------------------------------
+
+let statusTimer = 0;
+function scheduleStatuses(): void {
+  clearTimeout(statusTimer);
+  statusTimer = window.setTimeout(() => { void refreshStatuses(); }, 350);
+}
+
+/** Every place on screen with its status and distance; the ones not known yet asked (once, 50 a time). */
+async function refreshStatuses(): Promise<void> {
+  if (!exploring || !map.getLayer('astra-poi')) return;
+  const feats = map.queryRenderedFeatures(undefined as any, { layers: ['astra-poi'] }).slice(0, 120);
+  const draw = () => {
+    const now = new Date();
+    const out: any[] = [];
+    const seen = new Set<string>();
+    for (const f of feats) {
+      const key = osmKeyOfFeature(f.id);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const p = (f.geometry as any).coordinates as LngLat;
+      const st = shortStatus(hoursKnown(key), now);
+      const dist = distText(p);
+      // short on the map ("Gesloten"); when it opens again is on its card
+      const short = st?.cls === 'closed' ? 'Gesloten' : st?.text;
+      out.push({ type: 'Feature', properties: { t: [short, dist].filter(Boolean).join(' · '), c: st ? STATUS_COLOR[st.cls] : '#b8b8c0' }, geometry: { type: 'Point', coordinates: p } });
+    }
+    (map.getSource('astra-poi-status') as maplibregl.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: out });
+  };
+  draw();
+  const keys = feats.map((f) => osmKeyOfFeature(f.id)).filter((k): k is string => !!k && hoursKnown(k) === undefined);
+  if (!keys.length) return;
+  await lookupHours(keys.slice(0, 100));
+  if (exploring) draw();
 }
 
 function weekLines(raw: string): string[] {
@@ -368,9 +438,13 @@ function renderQuick(): void {
   }
 }
 
-/** The two quick buttons in the search; [pick] drives there. */
-export function setupQuickPlaces(pick: (p: LngLat, label: string) => void, toast: (t: string) => void): void {
+/** A Thuis/Werk button held: the next place picked in the search is saved as that, not driven to. */
+let settingSlot: Slot | null = null;
+let onSetting: (slot: Slot | null) => void = () => undefined;
+
+export function setupQuickPlaces(pick: (p: LngLat, label: string) => void, toast: (t: string) => void, setting?: (slot: Slot | null) => void): void {
   toastFn = toast;
+  if (setting) onSetting = setting;
   const box = document.getElementById('quick');
   if (!box) return;
   for (const slot of ['home', 'work'] as Slot[]) {
@@ -379,40 +453,45 @@ export function setupQuickPlaces(pick: (p: LngLat, label: string) => void, toast
     let longDone = false;
     b.addEventListener('pointerdown', () => {
       longDone = false;
-      held = window.setTimeout(() => {
-        longDone = true;
-        if (savedPlaces()[slot]) { savePlace(slot, null); toastFn(`${SLOT_NAME[slot]} gewist`); }
-      }, 700);
+      held = window.setTimeout(() => { longDone = true; startSetting(slot); }, 600);
     });
     const cancel = () => clearTimeout(held);
     b.addEventListener('pointerup', cancel);
     b.addEventListener('pointerleave', cancel);
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
     b.addEventListener('click', () => {
       if (longDone) return;
       const s = savedPlaces()[slot];
       if (s) pick(s.p, s.label);
-      else toastFn(`Zoek een adres en tik op ${slot === 'home' ? '⌂' : '💼'} om het als ${SLOT_NAME[slot].toLowerCase()} op te slaan`);
+      else startSetting(slot); // not set yet: a tap asks for it too
     });
   }
   renderQuick();
 }
 
-/** The save buttons on a search result. */
-export function saveButtons(p: LngLat, label: string): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.className = 'save';
-  for (const slot of ['home', 'work'] as Slot[]) {
-    const b = document.createElement('button');
-    b.textContent = slot === 'home' ? '⌂' : '💼';
-    b.title = `Opslaan als ${SLOT_NAME[slot].toLowerCase()}`;
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      savePlace(slot, { p, label });
-      toastFn(`${label} opgeslagen als ${SLOT_NAME[slot].toLowerCase()}`);
-    });
-    wrap.appendChild(b);
-  }
-  return wrap;
+function startSetting(slot: Slot): void {
+  settingSlot = slot;
+  document.querySelectorAll('#quick [data-slot]').forEach((el) => el.classList.toggle('setting', (el as HTMLElement).dataset.slot === slot));
+  toastFn(`Typ het adres voor ${SLOT_NAME[slot]}`);
+  onSetting(slot);
+}
+
+/** The search's pick while a Thuis/Werk button was held: saved as that (true), not driven to. */
+export function takePick(p: LngLat, label: string): boolean {
+  const slot = settingSlot;
+  if (!slot) return false;
+  savePlace(slot, { p, label });
+  toastFn(`${label} opgeslagen als ${SLOT_NAME[slot].toLowerCase()}`);
+  endSetting();
+  return true;
+}
+
+/** Leaves "type the address for Thuis/Werk" (the search closed). */
+export function endSetting(): void {
+  if (!settingSlot) return;
+  settingSlot = null;
+  document.querySelectorAll('#quick [data-slot]').forEach((el) => el.classList.remove('setting'));
+  onSetting(null);
 }
 
 /** The quick buttons drawn again (the search opened: a place saved elsewhere shows). */

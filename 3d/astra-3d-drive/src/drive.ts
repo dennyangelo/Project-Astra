@@ -15,7 +15,8 @@ import { space, spaceLayer, stepSpace } from './space';
 import { particleLayer, ringLayer, scene, stepParticles } from './sceneLayers';
 import { smoothLine, smoothTile, tileOfUrl, XY } from './smooth';
 import { overpass, overpassResult } from './overpass';
-import { initPlaces, refreshQuickPlaces, saveButtons, setExplore, setupQuickPlaces, stepBuildingIcons } from './places';
+import { distText, endSetting, initPlaces, refreshQuickPlaces, setExplore, setupQuickPlaces, shortStatus, STATUS_COLOR, stepBuildingIcons, takePick } from './places';
+import { hoursGiven, hoursKnown, lookupHours, osmKeyOfProps, osmResult } from './osm';
 import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
 // ---------------------------------------------------------------------------------------------
@@ -173,8 +174,7 @@ function restyle(style: StyleSpecification): StyleSpecification {
       if ((layer as any).layout?.['symbol-placement'] === 'line') {
         // one name in the middle of each street, on a straight-ish stretch only (no name bent
         // round a corner), and kept where it is: not dropped and placed again as the camera turns
-        (layer as any).layout = { ...(layer as any).layout, 'symbol-placement': 'line-center', 'text-max-angle': 18,
-          'text-keep-upright': true, 'text-allow-overlap': true, 'text-padding': 0 };
+        (layer as any).layout = { ...(layer as any).layout, 'symbol-placement': 'line-center' };
       }
       if (/oneway/.test(id)) hide();
     } else if (layer.type === 'fill-extrusion') {
@@ -982,8 +982,12 @@ function updateFog(): void {
   fogLast = now;
   // in a scene it goes (the scene's camera looks anywhere); zoomed far out too (a view from above
   // has no distance to fade)
-  const want = car.studioMode || view === 'explore' || map.getZoom() < 16 ? 0 : 1;
-  fog.k += (want - fog.k) * (1 - Math.exp(-dt / 0.25));
+  // by the zoom itself, not the view: on the way out to the overview and back the fog thins and
+  // thickens with the camera (switched by the view it lay over the zoomed-out map as a dark wall
+  // for a moment: the black frame on a double tap and on the way back)
+  const z = map.getZoom();
+  const want = car.studioMode ? 0 : Math.max(0, Math.min(1, (z - 18.6) / 1.2));
+  fog.k += (want - fog.k) * (1 - Math.exp(-dt / 0.12));
   const hex = AMBIENT_LOOK[ambient ?? 'night'].bg;
   scene.fogRgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   scene.fogK = fog.k;
@@ -1620,7 +1624,7 @@ let searchTimer = 0;
 function setupSearch(): void {
   const input = document.getElementById('q') as HTMLInputElement;
   const list = document.getElementById('results')!;
-  const close = () => { document.body.classList.remove('searching'); input.blur(); host.keyboard?.(false); };
+  const close = () => { endSetting(); document.body.classList.remove('searching'); input.blur(); host.keyboard?.(false); };
   document.getElementById('searchBtn')!.addEventListener('click', () => {
     if (document.body.classList.toggle('searching')) {
       log('search opened');
@@ -1647,7 +1651,7 @@ function setupSearch(): void {
       list.innerHTML = '<li><span>Zoeken…</span></li>';
       if (host.search) { host.search(id, q, near[1], near[0]); return; } // Astra fetches it (see searchResults)
       try {
-        const url = `${prefs.photonUrl}?q=${encodeURIComponent(q)}&lat=${near[1]}&lon=${near[0]}&limit=6&lang=default`;
+        const url = `${prefs.photonUrl}?q=${encodeURIComponent(q)}&lat=${near[1]}&lon=${near[0]}&limit=10&lang=default`;
         const r = await fetch(url);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         showResults(id, await r.json());
@@ -1674,24 +1678,54 @@ function showResults(id: number, res: any): void {
   log(`search: ${res.features?.length ?? 0} results`);
   list.innerHTML = '';
   if (!res.features?.length) list.innerHTML = '<li><b>Niets gevonden</b><span>Probeer straat + huisnummer + plaats</span></li>';
-  for (const f of res.features ?? []) {
-    const pr = f.properties;
-    const line1 = [pr.street || pr.name, pr.housenumber].filter(Boolean).join(' ');
-    const line2 = [pr.postcode, pr.city || pr.town || pr.village].filter(Boolean).join(' ');
-    const li = document.createElement('li');
-    li.innerHTML = `<div class="r"><b>${esc(line1 || pr.name || '')}</b><span>${esc(line2)}</span></div>`;
-    li.appendChild(saveButtons(f.geometry.coordinates as LngLat, line1 || pr.name || ''));
-    const go = () => { log(`search pick ${line1}`); host.keyboard?.(false); pick(f.geometry.coordinates as LngLat, line1 || pr.name, pr.housenumber || undefined); };
-    firstResult ??= go;
-    li.addEventListener('click', go);
-    list.appendChild(li);
-  }
+  const feats: any[] = res.features ?? [];
+  // the hours the search brought along (Nominatim near the car) are kept; the rest asked below
+  for (const f of feats) { const k = osmKeyOfProps(f.properties); if (k && f.properties.opening_hours) hoursGiven(k, String(f.properties.opening_hours)); }
+  const here = car.pos ?? (map.getCenter().toArray() as LngLat);
+  const draw = () => {
+    if (id !== searchId) return;
+    const now = new Date();
+    // nearest first, and of the shops and restaurants the open ones before the closed ones
+    const rows = feats.map((f) => {
+      const key = osmKeyOfProps(f.properties);
+      const st = key ? shortStatus(hoursKnown(key), now) : null;
+      const d = distanceM(here, f.geometry.coordinates as LngLat);
+      return { f, st, d };
+    }).sort((a, b) => (a.st?.cls === 'closed' ? 1 : 0) - (b.st?.cls === 'closed' ? 1 : 0) || a.d - b.d);
+    list.innerHTML = '';
+    firstResult = null;
+    for (const { f, st } of rows) {
+      const pr = f.properties;
+      const line1 = [pr.street && !pr.name ? pr.street : pr.name || pr.street, pr.name ? '' : pr.housenumber].filter(Boolean).join(' ');
+      const where = [pr.name && pr.street ? [pr.street, pr.housenumber].filter(Boolean).join(' ') : '', pr.city || pr.town || pr.village].filter(Boolean).join(', ');
+      const p = f.geometry.coordinates as LngLat;
+      const li = document.createElement('li');
+      const status = st ? `<em style="color:${STATUS_COLOR[st.cls]}">${esc(st.text)}</em>` : '';
+      li.innerHTML = `<div class="r"><b>${esc(line1 || pr.name || '')}</b><span>${esc([distText(p), where].filter(Boolean).join(' · '))}</span>${status}</div>`;
+      const go = () => {
+        log(`search pick ${line1}`);
+        host.keyboard?.(false);
+        if (takePick(p, line1 || pr.name)) { document.body.classList.remove('searching'); refreshQuickPlaces(); return; }
+        void pick(p, line1 || pr.name, pr.housenumber || undefined, st?.text);
+      };
+      firstResult ??= go;
+      li.addEventListener('click', go);
+      list.appendChild(li);
+    }
+  };
+  draw();
+  // the places' opening hours not known yet: asked, the list drawn again with them
+  const missing = feats.map((f) => osmKeyOfProps(f.properties)).filter((k): k is string => !!k && hoursKnown(k) === undefined);
+  if (missing.length) void lookupHours(missing).then(draw);
 }
 
 function esc(s: string): string { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!)); }
 
-async function pick(p: LngLat, label: string, housenumber?: string): Promise<void> {
+async function pick(p: LngLat, label: string, housenumber?: string, status?: string): Promise<void> {
   document.body.classList.remove('searching');
+  // the preview says how far, and whether it is open (as the search list did)
+  const info = [label, distText(p), status].filter(Boolean).join(' · ');
+  if (info) toast(info);
   (document.getElementById('q') as HTMLInputElement).blur();
   const handled = host.navigate?.(p[1], p[0], label) ?? false;
   const routing = handled ? Promise.resolve() : routeTo(p, label);
@@ -2024,7 +2058,8 @@ const AstraDrive = {
     let p: LngLat = [lon, lat];
     // a new tile under the car: the ones around it, before the camera turns there
     const t = tileOf(p, 14).join('/');
-    if (t !== lastPrefetchTile && map?.isStyleLoaded()) { lastPrefetchTile = t; prefetchAround(p, 1); }
+    // two tiles round the car (some 7 km square): a double tap's overview finds its streets ready
+    if (t !== lastPrefetchTile && map?.isStyleLoaded()) { lastPrefetchTile = t; prefetchAround(p, 2); }
     let h = heading;
     // Waze/Maps route map-matching: snap gently onto active route when within 18m
     if (route && (speed > 1.2 || !car.pos)) {
@@ -2088,6 +2123,7 @@ const AstraDrive = {
   searchResults(id: number, json: string) { showResults(id, json ? JSON.parse(json) : null); },
   /** Astra's answer to an Overpass request (see overpass.ts). */
   overpassResult,
+  osmResult,
   /** A full-screen scene of the engine (deuren, gordels, shutdown, interieur, idle, stoplight, emergency, signaal) or 'nav_drive' for the map. */
   scene(mode: string, argsJson?: string) { setScene(mode, argsJson ? JSON.parse(argsJson) : undefined); },
   toast,
@@ -2111,5 +2147,10 @@ function showClimate(c: { left: string; right: string | null; fan: number; ac: b
 
 setupSearch();
 setupButtons();
-setupQuickPlaces((p, label) => { host.keyboard?.(false); void pick(p, label); }, toast);
+setupQuickPlaces((p, label) => { host.keyboard?.(false); void pick(p, label); }, toast, (slot) => {
+  // a Thuis/Werk button held: the field asks for that address
+  const input = document.getElementById('q') as HTMLInputElement;
+  input.placeholder = slot ? `Adres voor ${slot === 'home' ? 'Thuis' : 'Werk'}…` : 'Waarheen?';
+  if (slot) { input.value = ''; document.getElementById('results')!.innerHTML = ''; input.focus(); host.keyboard?.(true); }
+});
 startMap();
