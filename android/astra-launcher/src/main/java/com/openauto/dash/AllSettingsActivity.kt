@@ -858,7 +858,7 @@ private fun VoicePackSection() {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             report = runCatching { VoicePack.exportTemplate(context, uri) }.fold(
-                { "Template saved: README.txt + cues.csv with every file name, its maximum length and the sentence it replaces." },
+                { "Template saved: a folder per kind of recording, each with a list of every file name and exactly what to say in it, plus a README and the whole list as a .csv." },
                 { "Template not saved: ${it.message}" }
             )
         }
@@ -871,10 +871,10 @@ private fun VoicePackSection() {
     )
     Spacer(Modifier.height(4.dp))
     Text(
-        "Replace Astra's spoken cues with your own recordings: export the template, record one audio file per cue " +
-            "(mp3, ogg, wav, m4a, aac, opus or flac, no longer than its max_seconds, at most 3 MB), name each file exactly " +
-            "as its file_name and zip them. Importing replaces the whole pack. Cues with a number or a street in them " +
-            "(\"Speed camera in 300 m\") play your recording without the variable part.",
+        "Replace Astra's voice with your own recordings: export the template, record the files its lists name " +
+            "(mp3, ogg, wav, m4a, aac, opus or flac, at most 3 MB, no longer than the list says) and zip them. Importing replaces " +
+            "the whole pack. Lines with a number or a name are put together from pieces, numbers, units and names " +
+            "(\"Speed camera in\" + \"600\" + \"metres\"); a person's or place's name is said by the engine in between.",
         color = TextLo, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp)
     )
     Spacer(Modifier.height(10.dp))

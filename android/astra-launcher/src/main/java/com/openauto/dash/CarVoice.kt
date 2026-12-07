@@ -374,7 +374,7 @@ object CarVoice {
             val ms = file?.let { VoicePack.durationMs(it) } ?: 0L
             val ok = if (file != null && ms > 0) {
                 packFiles[id] = file
-                engine.playSilentUtterance(ms + 80, m, id)
+                engine.playSilentUtterance(ms + seg.gapMs, m, id)
             } else engine.speak(seg.text, m, null, id)
             if (ok == TextToSpeech.SUCCESS) {
                 pending[id] = line
