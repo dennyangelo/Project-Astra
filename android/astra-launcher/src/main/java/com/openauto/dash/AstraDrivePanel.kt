@@ -23,7 +23,17 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -888,5 +898,44 @@ internal fun AstraDrivePanel(modifier: Modifier = Modifier, frame: String = "ful
         AstraDrive.attach(container, frame)
         onDispose { AstraDrive.detach(container) }
     }
-    AndroidView(factory = { container }, modifier = modifier)
+    androidx.compose.foundation.layout.Box(modifier) {
+        AndroidView(factory = { container }, modifier = Modifier.matchParentSize())
+        // a test drive on the full map: its speed by hand, live (the car eases to it)
+        if (frame == "full") TestDriveSpeed(Modifier.align(androidx.compose.ui.Alignment.BottomEnd))
+    }
+}
+
+/** While a test drive runs: − / now → target km/h / +, 10 km/h a tap. */
+@Composable
+private fun TestDriveSpeed(modifier: Modifier) {
+    val running by TrafficTestDrive.active.collectAsState()
+    if (!running) return
+    val target by TrafficTestDrive.targetSpeedKmh.collectAsState()
+    val now by TrafficTestDrive.currentSpeedKmh.collectAsState()
+    val red = androidx.compose.ui.graphics.Color(0xFFFF1A12)
+    val pill = androidx.compose.foundation.shape.RoundedCornerShape(50)
+    androidx.compose.foundation.layout.Row(
+        modifier
+            .padding(end = 12.dp, bottom = 12.dp)
+            .clip(pill)
+            .background(androidx.compose.ui.graphics.Color(0xE6000000))
+            .border(1.dp, red.copy(alpha = 0.55f), pill),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        @Composable
+        fun step(label: String, delta: Float) {
+            androidx.compose.material3.Text(
+                label, color = androidx.compose.ui.graphics.Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clickable { TrafficTestDrive.setTargetSpeed((target + delta).coerceIn(0f, TrafficTestDrive.MAX_TARGET_KMH)) }
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+            )
+        }
+        step("−", -10f)
+        androidx.compose.material3.Text(
+            "${now.roundToInt()} → ${target.roundToInt()} km/h",
+            color = androidx.compose.ui.graphics.Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+        )
+        step("+", 10f)
+    }
 }

@@ -129,6 +129,32 @@ internal fun RemoteModalsCard(modifier: Modifier = Modifier) {
                     }
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            SimSliderRow(
+                title = "Testrit snelheid",
+                valueText = if (sim.testDrive) {
+                    "${sim.testDriveActualKmh.roundToInt()} -> ${sim.testDriveSpeedKmh.roundToInt()} km/h"
+                } else {
+                    "Doel ${sim.testDriveSpeedKmh.roundToInt()} km/h"
+                },
+                value = sim.testDriveSpeedKmh,
+                range = 0f..160f
+            ) { v ->
+                sendSim { it.copy(testDriveSpeedKmh = v.roundToInt().toFloat()) }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0, 50, 80, 100, 130, 160).forEach { kmh ->
+                    SelectPill(
+                        label = "$kmh km/h",
+                        selected = sim.testDriveSpeedKmh.roundToInt() == kmh
+                    ) {
+                        sendSim { it.copy(testDriveSpeedKmh = kmh.toFloat()) }
+                    }
+                }
+            }
 
             Spacer(Modifier.height(12.dp))
             Text("Astra Drive 3D Scenes", style = MaterialTheme.typography.labelMedium, color = CompanionColors.Muted)

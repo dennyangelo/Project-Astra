@@ -1597,6 +1597,8 @@ object PhoneLink {
             tempC = s.tempC,
             fan = s.fan,
             testDrive = TrafficTestDrive.isRunning,
+            testDriveSpeedKmh = TrafficTestDrive.targetSpeedKmh.value,
+            testDriveActualKmh = TrafficTestDrive.currentSpeedKmh.value,
             mapTheme = p[AstraDrive.MAP_THEME] ?: "astra",
             mapMusic = p[AstraDrive.MAP_MUSIC],
             adAstra = p[AstraDrive.AD_ASTRA],
@@ -1645,6 +1647,9 @@ object PhoneLink {
                     fan = msg.fan,
                 )
             }
+            if (kotlin.math.abs(msg.testDriveSpeedKmh - TrafficTestDrive.targetSpeedKmh.value) > 0.4f) {
+                TrafficTestDrive.setTargetSpeed(msg.testDriveSpeedKmh, manual = true)
+            }
             if (msg.testDrive && !TrafficTestDrive.isRunning) {
                 TrafficTestDrive.start(context)
             } else if (!msg.testDrive && TrafficTestDrive.isRunning) {
@@ -1667,7 +1672,13 @@ object PhoneLink {
     }
 
     private suspend fun reportRemoteCarSim(context: Context, link: LinkSession) {
-        kotlinx.coroutines.flow.combine(CarSim.state, TrafficTestDrive.active, AstraDrive.changes) { _, _, _ ->
+        kotlinx.coroutines.flow.combine(
+            CarSim.state,
+            TrafficTestDrive.active,
+            TrafficTestDrive.targetSpeedKmh,
+            TrafficTestDrive.currentSpeedKmh,
+            AstraDrive.changes
+        ) { _, _, _, _, _ ->
             currentRemoteCarSimSnapshot(context)
         }.collect { snap ->
             if (!applyingRemoteSim) {

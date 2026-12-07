@@ -12,6 +12,7 @@ import com.openauto.dash.vehicle.Source
 import com.openauto.dash.vehicle.SourceKind
 import com.openauto.dash.vehicle.Vehicle
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,8 +41,9 @@ import kotlin.random.Random
 internal object TrafficTestDrive {
     private const val TAG = "TrafficTestDrive"
     private const val TICK_MS = 250L
-    private const val STEP_M = 5.5 // ~79 km/h (22 m/s) across 250 ms ticks -> exercises highway smart polling too.
-    private const val DEMO_SPEED_KMH = 79.0
+    private const val STEP_M = 2.0
+    const val DEFAULT_TARGET_KMH = 79f
+    const val MAX_TARGET_KMH = 160f
 
     internal data class Sample(val lat: Double, val lng: Double, val headingDeg: Float)
 
@@ -52,10 +54,30 @@ internal object TrafficTestDrive {
     val active: StateFlow<Boolean> = _active.asStateFlow()
     val isRunning: Boolean get() = _active.value
 
+    private val _targetSpeedKmh = MutableStateFlow(DEFAULT_TARGET_KMH)
+    val targetSpeedKmh: StateFlow<Float> = _targetSpeedKmh.asStateFlow()
+
+    private val _currentSpeedKmh = MutableStateFlow(0f)
+    val currentSpeedKmh: StateFlow<Float> = _currentSpeedKmh.asStateFlow()
+
+    @Volatile private var manualSpeed = false
+
     private var job: Job? = null
     private var savedLoc: Location? = null
     private var savedTrip: TripState = TripState()
     private var savedHeading: Float? = null
+
+    fun setTargetSpeed(kmh: Float, manual: Boolean = true) {
+        val clamped = kmh.coerceIn(0f, MAX_TARGET_KMH)
+        if (manual) manualSpeed = true
+        _targetSpeedKmh.value = clamped
+    }
+
+    internal fun stepSpeed(currentKmh: Double, targetKmh: Double): Double {
+        val clampedTarget = targetKmh.coerceIn(0.0, MAX_TARGET_KMH.toDouble())
+        return (currentKmh + (clampedTarget - currentKmh).coerceIn(-6.5, 4.0))
+            .coerceIn(0.0, MAX_TARGET_KMH.toDouble())
+    }
 
     fun toggle(context: Context) {
         if (isRunning) stop() else start(context)
@@ -68,6 +90,9 @@ internal object TrafficTestDrive {
         savedTrip = LocationFeed.trip.value
         savedHeading = LocationFeed.headingDeg.value
         _active.value = true
+        if (kotlin.math.abs(_targetSpeedKmh.value - DEFAULT_TARGET_KMH) > 0.4f) {
+            manualSpeed = true
+        }
         bus.up(true)
 
         job = scope.launch {
@@ -95,28 +120,50 @@ internal object TrafficTestDrive {
                     stop()
                     return@launch
                 }
+                val cumDist = cumulativeDistances(path)
+                val totalDistanceM = cumDist.last()
+                if (totalDistanceM <= 1.0) {
+                    stop()
+                    return@launch
+                }
 
-                // Trigger timed real-pipeline events along the driven road (~36s total trip at 250ms ticks).
+                // Trigger timed real-pipeline events along the driven road.
                 val fired = HashSet<Int>()
+                var distanceM = 0.0
                 var idx = 0
-                var currentKmh = 32.0
-                while (isActive && idx < path.size) {
+                var currentKmh = minOf(32.0, _targetSpeedKmh.value.toDouble())
+                _currentSpeedKmh.value = currentKmh.roundToInt().toFloat()
+                while (isActive && distanceM < totalDistanceM) {
+                    while (idx + 1 < cumDist.size && cumDist[idx + 1] <= distanceM) idx++
                     val s = path[idx]
-                    val lookIdx = minOf(idx + 8, path.lastIndex)
-                    val deltaYaw = ((path[lookIdx].headingDeg - s.headingDeg + 540f) % 360f) - 180f
+                    val next = path[minOf(idx + 1, path.lastIndex)]
+                    val segLen = cumDist[minOf(idx + 1, cumDist.lastIndex)] - cumDist[idx]
+                    val frac = if (segLen > 1e-3) ((distanceM - cumDist[idx]) / segLen).coerceIn(0.0, 1.0) else 0.0
+                    val lat = s.lat + (next.lat - s.lat) * frac
+                    val lng = s.lng + (next.lng - s.lng) * frac
+
+                    val lookAhead = sampleAtDistance(path, cumDist, distanceM + 44.0)
+                    val deltaYaw = ((lookAhead.headingDeg - s.headingDeg + 540f) % 360f) - 180f
                     val absCurve = abs(deltaYaw)
-                    val targetKmh = when {
-                        absCurve >= 40f -> 38.0
-                        absCurve >= 18f -> 52.0
-                        else -> DEMO_SPEED_KMH
+                    val desiredKmh = _targetSpeedKmh.value.toDouble()
+                    val targetKmh = if (manualSpeed) {
+                        desiredKmh
+                    } else {
+                        when {
+                            absCurve >= 40f -> minOf(desiredKmh, 38.0)
+                            absCurve >= 18f -> minOf(desiredKmh, 52.0)
+                            else -> desiredKmh
+                        }
                     }
                     val prevKmh = currentKmh
-                    currentKmh += (targetKmh - currentKmh).coerceIn(-6.5, 4.5)
-                    val braking = (targetKmh < prevKmh - 4.0) || (absCurve >= 28f && currentKmh > targetKmh + 2.0)
+                    currentKmh = stepSpeed(currentKmh, targetKmh)
+                    _currentSpeedKmh.value = currentKmh.roundToInt().toFloat()
+                    val braking = (currentKmh > targetKmh + 2.5) ||
+                        (!manualSpeed && (targetKmh < prevKmh - 4.0 || (absCurve >= 28f && currentKmh > targetKmh + 2.0)))
 
                     val fix = Location(LocationManager.GPS_PROVIDER).apply {
-                        latitude = s.lat
-                        longitude = s.lng
+                        latitude = lat
+                        longitude = lng
                         speed = (currentKmh / 3.6).toFloat()
                         bearing = s.headingDeg
                         accuracy = 4f
@@ -133,9 +180,9 @@ internal object TrafficTestDrive {
                         bus.put(K.INDICATORS, Indicators(left = false, right = false))
                     }
 
-                    // Scenario 1 (t ~ 2s): Waze Police ahead
-                    if (idx == 8 && fired.add(1)) {
-                        val ahead = path[minOf(idx + 80, path.lastIndex)]
+                    // Scenario 1 (~44 m): Waze Police ahead
+                    if (distanceM >= 44.0 && fired.add(1)) {
+                        val ahead = sampleAtDistance(path, cumDist, distanceM + 440.0)
                         TrafficReports.fromPhone(
                             app,
                             TrafficReport(
@@ -150,9 +197,9 @@ internal object TrafficTestDrive {
                             )
                         )
                     }
-                    // Scenario 2 (t ~ 4.5s): Flitsmeister Mobile Camera at SAME stretch -> merges into "Waze + Flitsmeister"
-                    if (idx == 18 && fired.add(2)) {
-                        val ahead = path[minOf(idx + 70, path.lastIndex)]
+                    // Scenario 2 (~99 m): Flitsmeister Mobile Camera at SAME stretch -> merges into "Waze + Flitsmeister"
+                    if (distanceM >= 99.0 && fired.add(2)) {
+                        val ahead = sampleAtDistance(path, cumDist, distanceM + 385.0)
                         TrafficReports.fromPhone(
                             app,
                             TrafficReport(
@@ -169,17 +216,17 @@ internal object TrafficTestDrive {
                             )
                         )
                     }
-                    // Scenario 3 (t ~ 11s): OpenStreetMap fixed camera 80 km/h
-                    if (idx == 44 && fired.add(3)) {
-                        val ahead = path[minOf(idx + 60, path.lastIndex)]
+                    // Scenario 3 (~242 m): OpenStreetMap fixed camera 80 km/h
+                    if (distanceM >= 242.0 && fired.add(3)) {
+                        val ahead = sampleAtDistance(path, cumDist, distanceM + 330.0)
                         TrafficReports.camera(
                             app,
                             CameraAhead(SpeedCamera(ahead.lat, ahead.lng, limitKmh = 80), 350)
                         )
                     }
-                    // Scenario 3b (t ~ 14s): Flitsmeister Emergency vehicle approaching -> Astra Drive emergency lane guide
-                    if (idx == 56 && fired.add(6)) {
-                        val ahead = path[minOf(idx + 50, path.lastIndex)]
+                    // Scenario 3b (~308 m): Flitsmeister Emergency vehicle approaching -> Astra Drive emergency lane guide
+                    if (distanceM >= 308.0 && fired.add(6)) {
+                        val ahead = sampleAtDistance(path, cumDist, distanceM + 275.0)
                         TrafficReports.fromPhone(
                             app,
                             TrafficReport(
@@ -194,9 +241,9 @@ internal object TrafficTestDrive {
                             )
                         )
                     }
-                    // Scenario 4 (t ~ 17.5s): Waze Accident popup
-                    if (idx == 70 && fired.add(4)) {
-                        val ahead = path[minOf(idx + 80, path.lastIndex)]
+                    // Scenario 4 (~385 m): Waze Accident popup
+                    if (distanceM >= 385.0 && fired.add(4)) {
+                        val ahead = sampleAtDistance(path, cumDist, distanceM + 440.0)
                         TrafficReports.fromPhone(
                             app,
                             TrafficReport(
@@ -211,9 +258,9 @@ internal object TrafficTestDrive {
                             )
                         )
                     }
-                    // Scenario 5 (t ~ 23.5s): NDW Live closure on remaining route ahead -> triggers TrafficDetour bypass offer
-                    if (idx == 94 && fired.add(5)) {
-                        val blocker = path[minOf(idx + 120, path.lastIndex)]
+                    // Scenario 5 (~517 m): NDW Live closure on remaining route ahead -> triggers TrafficDetour bypass offer
+                    if (distanceM >= 517.0 && fired.add(5)) {
+                        val blocker = sampleAtDistance(path, cumDist, distanceM + 660.0)
                         val spot = TrafficSpot(
                             id = 999_002L,
                             kind = com.openauto.dash.link.TrafficKind.CLOSURE,
@@ -227,7 +274,7 @@ internal object TrafficTestDrive {
                         TrafficReports.fromLiveFeed(app, spot)
                     }
 
-                    idx++
+                    distanceM += (currentKmh / 3.6) * (TICK_MS / 1000.0)
                     delay(TICK_MS)
                 }
             } catch (e: Exception) {
@@ -245,6 +292,8 @@ internal object TrafficTestDrive {
     }
 
     private fun cleanup() {
+        _currentSpeedKmh.value = 0f
+        manualSpeed = false
         if (!_active.value) return
         _active.value = false
         bus.clear()
@@ -253,6 +302,22 @@ internal object TrafficTestDrive {
         TrafficDetour.dismiss()
         TrafficReports.dismiss()
         LocationFeed.demoWrite(savedLoc, savedTrip, savedHeading)
+    }
+
+    private fun cumulativeDistances(path: List<Sample>): DoubleArray {
+        val out = DoubleArray(path.size)
+        for (i in 1 until path.size) {
+            out[i] = out[i - 1] + metresBetween(path[i - 1].lat, path[i - 1].lng, path[i].lat, path[i].lng)
+        }
+        return out
+    }
+
+    private fun sampleAtDistance(path: List<Sample>, cumDist: DoubleArray, targetM: Double): Sample {
+        if (targetM <= 0.0) return path.first()
+        if (targetM >= cumDist.last()) return path.last()
+        val found = cumDist.binarySearch(targetM)
+        val idx = if (found >= 0) found else (-found - 2).coerceIn(0, path.lastIndex)
+        return path[idx]
     }
 
     internal fun offsetLatLng(lat: Double, lng: Double, bearingDeg: Double, distanceM: Double): Pair<Double, Double> {

@@ -702,7 +702,14 @@ object LinkServer {
             is KeepClip -> RoadRecorder.active?.keep(message.reason)
             is PhoneMediaKey -> PhoneMedia.key(message.key, message.positionMs)
             is MediaChosen -> PhoneMedia.keepOnly(message.app)
-            is com.openauto.dash.link.RemoteCarSim -> if (!message.fromPhone) _remoteCarSim.value = message
+            is com.openauto.dash.link.RemoteCarSim -> if (!message.fromPhone) {
+                val keepTarget = System.currentTimeMillis() - lastTestDriveSpeedSentAt < 600L
+                _remoteCarSim.value = if (keepTarget) {
+                    message.copy(testDriveSpeedKmh = _remoteCarSim.value.testDriveSpeedKmh)
+                } else {
+                    message
+                }
+            }
             // A car paired by typing its code came without a name: its own, once it says it.
             is Hello -> PairedUnits.nameTyped(context, link.pairingId, message.deviceName)
             else -> Unit
@@ -751,10 +758,14 @@ object LinkServer {
         refreshBatteryTicker()
     }
 
+    @Volatile private var lastTestDriveSpeedSentAt = 0L
     private val _remoteCarSim = MutableStateFlow(com.openauto.dash.link.RemoteCarSim(fromPhone = false))
     val remoteCarSim: StateFlow<com.openauto.dash.link.RemoteCarSim> = _remoteCarSim
 
     fun sendRemoteCarSim(next: com.openauto.dash.link.RemoteCarSim) {
+        if (kotlin.math.abs(next.testDriveSpeedKmh - _remoteCarSim.value.testDriveSpeedKmh) > 0.1f) {
+            lastTestDriveSpeedSentAt = System.currentTimeMillis()
+        }
         val outgoing = next.copy(fromPhone = true)
         _remoteCarSim.value = outgoing
         send(outgoing)

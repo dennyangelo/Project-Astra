@@ -176,6 +176,9 @@ internal fun AstraDriveSettingsPane() {
                 (c as? Activity)?.finish()
             }
         }
+        val testKmh by TrafficTestDrive.targetSpeedKmh.collectAsState()
+        DSlider("Testrit snelheid", "Hoe hard de testrit rijdt. Ook tijdens de rit aan te passen (op de kaart of in Astra Link): de auto trekt er rustig naartoe op of remt af.",
+            testKmh, 0f..TrafficTestDrive.MAX_TARGET_KMH, { "${it.roundToInt()} km/h" }) { TrafficTestDrive.setTargetSpeed(it.roundToInt().toFloat()) }
         SCENE_TESTS.forEachIndexed { i, t ->
             Box(Modifier.fillMaxWidth().padding(start = 64.dp).height(1.dp).background(DLine))
             DTestRow(t.title, t.detail) {
