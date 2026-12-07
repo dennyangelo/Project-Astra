@@ -2016,6 +2016,26 @@ internal object EmbeddedApp {
             if (cmd.startsWith("am force-stop")) DebugLog.note(context, what)
         }
 
+        /** [intent] started on [displayId] by the shell (am start), for what an app may not start there itself. */
+        private suspend fun amStartOn(intent: Intent, displayId: Int): Boolean {
+            fun q(v: String) = "'" + v.replace("'", "'\''") + "'"
+            val cmd = buildString {
+                append("am start --display ").append(displayId).append(" -f 0x10000000")
+                intent.action?.let { append(" -a ").append(q(it)) }
+                intent.dataString?.let { append(" -d ").append(q(it)) }
+                intent.categories?.forEach { append(" -c ").append(q(it)) }
+                intent.extras?.let { ex ->
+                    for (k in ex.keySet()) (ex.get(k) as? String)?.let { append(" --es ").append(q(k)).append(' ').append(q(it)) }
+                }
+                (intent.component?.flattenToString() ?: intent.`package`)?.let {
+                    if (intent.component != null) append(" -n ").append(q(it)) else append(" -p ").append(q(it))
+                }
+            }
+            val out = runGuarded { DockShell.shell(context, cmd) }.getOrElse { return false }
+            Log.i(TAG, "$packageName by the shell on display $displayId: ${out.trim().take(160)}")
+            return !out.contains("Error", ignoreCase = true) && !out.contains("Exception")
+        }
+
         private suspend fun start(vd: TileDisplay) {
             openedAt = SystemClock.elapsedRealtime()
             startCommand?.let { cmd ->
@@ -2041,9 +2061,13 @@ internal object EmbeddedApp {
             // Full size on the tile's display, not the floating window it may have had before.
             runCatching { HiddenApi.invoke(ActivityOptions::class.java, options, "setLaunchWindowingMode", WINDOWING_MODE_FULLSCREEN) }
                 .onFailure { Log.w(TAG, "no windowing mode for $packageName", it) }
-            _status.value = runCatching { context.startActivity(intent, options.toBundle()) }
+            var started = runCatching { context.startActivity(intent, options.toBundle()) }
                 .onFailure { Log.w(TAG, "$packageName refused on display ${vd.displayId}", it) }
-                .fold({ Status.SHOWN }, { Status.BLOCKED })
+                .isSuccess
+            // a link (YouTube's UrlActivity) may not be started on another display by an app: the
+            // shell may ("YouTube kon niet worden ingebed" was this refusal)
+            if (!started) started = amStartOn(intent, vd.displayId)
+            _status.value = if (started) Status.SHOWN else Status.BLOCKED
             if (_status.value == Status.SHOWN) {
                 startedAt = SystemClock.elapsedRealtime()
                 launchedOnTile()

@@ -243,6 +243,21 @@ object LinkServer {
         _state.value = LinkState.Off
     }
 
+    private val _held = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** The driver cut the link here ([disconnect]): the car's calls are refused until [reconnect]. */
+    val held: StateFlow<Boolean> = _held
+
+    /** Ends the link now and keeps the car from linking again until [reconnect] (the app's "Verbreek"). */
+    fun disconnect() {
+        _held.value = true
+        session?.close()
+    }
+
+    /** Lets the car link again (it calls on its next try, or at once from its own "connect"). */
+    fun reconnect() {
+        _held.value = false
+    }
+
     /** Ends the link of the pairing [id] now (the driver removed it), rather than at its next message. */
     fun forget(id: String) {
         if (PairedUnits.units.value.isEmpty()) {
@@ -553,7 +568,8 @@ object LinkServer {
         // Published under the lock, so a stop() during the handshake is never missed.
         val replaced: LinkSession?
         synchronized(this) {
-            if (!running) {
+            // cut by the driver here: no link until they connect again
+            if (!running || _held.value) {
                 link.close()
                 return
             }
@@ -632,16 +648,8 @@ object LinkServer {
         when (message) {
             Ping -> send(Pong)
             is com.openauto.dash.link.OpenMedia -> if (message.app == "open_keyboard") {
-                main.post {
-                    runCatching {
-                        context.startActivity(
-                            android.content.Intent(context, MainActivity::class.java).apply {
-                                putExtra("open_keyboard", true)
-                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                            }
-                        )
-                    }
-                }
+                // the app's own screen from the background is refused by Android: a notification then
+                main.post { CarKeyboardPrompt.show(context) }
             }
             is Reply -> onMain(message.key, ActionResult.Action.REPLY) { it.reply(message.key, message.text) }
             is MarkRead -> onMain(message.key, ActionResult.Action.MARK_READ) { it.markRead(message.key) }

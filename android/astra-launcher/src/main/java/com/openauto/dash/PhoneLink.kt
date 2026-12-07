@@ -711,7 +711,18 @@ object PhoneLink {
      * the tries look for: the one chosen under "Choose profile", or every
      * pairing when none is chosen ([profilePhones]).
      */
+    /** The driver cut the link (the phone picker's "Verbreek"): no tries until [connectNow]. */
+    @Volatile var held = false
+        private set
+
+    fun disconnect() {
+        held = true
+        session?.close()
+        wake.update { it + 1 }
+    }
+
     fun connectNow() {
+        held = false
         // A link that is up already is the answer this asks for; dialling again would
         // open a second link to the same phone, and the phone keeps only one.
         if (session != null) return
@@ -925,7 +936,7 @@ object PhoneLink {
             // phones kicking each other off (see [profilePhones]).
             val profile = chosenProfile(context)
             val candidates = listOfNotNull(pending?.let { PairedPhone(it.id, it.secret, "", 0) }) +
-                profilePhones(_phones.value, profile)
+                (if (held) emptyList() else profilePhones(_phones.value, profile))
             if (profile != null && candidates.isEmpty() && _phones.value.isNotEmpty()) missProfile(profile)
             var gateway: InetAddress? = null
             var bluetooth = Reach.UNAVAILABLE

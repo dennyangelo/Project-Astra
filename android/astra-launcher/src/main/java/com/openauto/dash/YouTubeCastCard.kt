@@ -25,9 +25,9 @@ import kotlinx.coroutines.delay
  * "Link with TV code" in YouTube (asked again every few minutes while this shows: a code lasts minutes).
  */
 @Composable
-internal fun YouTubeCastCard() {
+internal fun YouTubeCastCard(enabledHere: Boolean = true) {
     val context = LocalContext.current
-    var on by remember { mutableStateOf(YouTubeCast.enabled(context)) }
+    var on by remember(enabledHere) { mutableStateOf(YouTubeCast.enabled(context)) }
     val remote by YouTubeCast.remote.collectAsState()
     val code by YouTubeCast.code.collectAsState()
     SettingsToggle(
@@ -35,7 +35,8 @@ internal fun YouTubeCastCard() {
         "Cast vanaf YouTube / YouTube Music",
         if (remote != null) "Verbonden met $remote. Wat je cast speelt hier af."
         else "Astra staat in de cast-knop van YouTube en YouTube Music (zelfde wifi). Vervangt het automatisch overnemen via de Link-app.",
-        on
+        on,
+        enabled = enabledHere
     ) { on = it; YouTubeCast.setEnabled(context, it) }
     if (on && remote == null) {
         LaunchedEffect(Unit) {

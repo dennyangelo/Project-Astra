@@ -42,6 +42,16 @@ object CarSyncConfig {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /**
+     * The old way (Beta): the Link app sees what plays on the phone's YouTube / YouTube Music and opens
+     * it here, kept in step. One switch for both, instead of the cast receiver ([YouTubeCast]).
+     */
+    fun nativeLinkSync(context: Context): Boolean = prefs(context).getBoolean("native_link_sync", false)
+    fun setNativeLinkSync(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("native_link_sync", on).putBoolean(KEY_YT_CAST, on).putBoolean(KEY_YTM_SYNC, on).apply()
+        if (on) YouTubeCast.stop() else YouTubeCast.start(context)
+    }
+
     fun youtubeCastSync(context: Context): Boolean = prefs(context).getBoolean(KEY_YT_CAST, true)
     fun setYoutubeCastSync(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_YT_CAST, on).apply()
 

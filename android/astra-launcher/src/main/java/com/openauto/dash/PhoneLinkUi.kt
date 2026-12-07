@@ -385,14 +385,16 @@ internal fun PhonePane() {
 
     Spacer(Modifier.height(8.dp))
     SettingsSection("Astra Link Sync")
-    YouTubeCastCard()
-    var ytCast by remember { mutableStateOf(CarSyncConfig.youtubeCastSync(context)) }
+    YouTubeCastCard(enabledHere = !CarSyncConfig.nativeLinkSync(context))
+    // the old phone sync (the Link app opens here what plays on the phone), one switch for YouTube
+    // and YouTube Music, instead of the cast receiver above
+    var nativeSync by remember { mutableStateOf(CarSyncConfig.nativeLinkSync(context)) }
     SettingsToggle(
         Icons.Filled.PhoneAndroid,
-        "YouTube Cast Sync",
-        "Open YouTube videos played on phone directly in headunit YouTube app",
-        ytCast
-    ) { ytCast = it; CarSyncConfig.setYoutubeCastSync(context, it) }
+        "Native Opel Link YT & YTMusic sync (Beta)",
+        "In plaats van YT Cast: wat je op de telefoon in YouTube / YouTube Music afspeelt opent hier vanzelf en blijft gelijk lopen.",
+        nativeSync
+    ) { nativeSync = it; CarSyncConfig.setNativeLinkSync(context, it) }
 
     var ytTheater by remember { mutableStateOf(MediaMapStage.youtubeTheaterEnabled(context)) }
     SettingsToggle(
@@ -401,14 +403,6 @@ internal fun PhonePane() {
         "Opent YouTube schermvullend (zonder PiP) met GTA-minimap & kaart-widget via onderste pil",
         ytTheater
     ) { ytTheater = it; MediaMapStage.setYoutubeTheaterEnabled(context, it) }
-
-    var ytmSync by remember { mutableStateOf(CarSyncConfig.ytMusicAppSync(context)) }
-    SettingsToggle(
-        Icons.Filled.PhoneAndroid,
-        "YouTube Music Sync",
-        "1:1 sync YouTube Music tracks and playback with headunit YT Music",
-        ytmSync
-    ) { ytmSync = it; CarSyncConfig.setYtMusicAppSync(context, it) }
 
     var wazeSync by remember { mutableStateOf(CarSyncConfig.wazeRouteSync(context)) }
     SettingsToggle(
@@ -841,6 +835,10 @@ internal fun ChooseProfileDialog(onDismiss: () -> Unit, onChosen: () -> Unit = {
                                 if (p.forgotten) "pair again" else null
                             ).joinToString(" · ")
                             if (sub.isNotEmpty()) Text(sub, color = if (connected) DashColors.Good else DashColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        // cut the link to this phone (it stays paired; tapping the row connects again)
+                        if (connected) TextButton(onClick = { PhoneLink.disconnect(); tick++ }) {
+                            Text("Verbreek", color = DashColors.AccentInk)
                         }
                     }
                 }

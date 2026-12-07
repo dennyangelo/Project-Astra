@@ -545,6 +545,10 @@ private fun StageContent(modifier: Modifier = Modifier) {
             StageNextTurn(nav, onOpen = { MediaMapStage.setMode(context, MediaMapStage.StageMode.MAP_MINI_VISUALIZER) })
         }
 
+        // the full-screen video: the speed allowed here, bottom left
+        if (mode == MediaMapStage.StageMode.FULLSCREEN_VIDEO && !showFullMap) {
+            SpeedLimitSign(Modifier.align(Alignment.BottomStart).padding(start = 18.dp, bottom = 36.dp))
+        }
         // Mode 2: GTA-style Circular Astra Minimap + "Waarheen?" destination pill over fullscreen video/album.
         AnimatedVisibility(
             visible = mode == MediaMapStage.StageMode.VIDEO_GTA_MINIMAP && !alertExpanded,
@@ -1016,6 +1020,8 @@ private fun GtaCircleMinimap(
             }
         }
 
+        // the speed allowed here, at the top inside the circle (the circle clips its corners)
+        SpeedLimitSign(Modifier.align(Alignment.TopCenter).padding(top = 14.dp), size = 38.dp)
         // Speed badge in the lower lip of the GTA radar circle.
         val kmh = ((loc?.takeIf { it.hasSpeed() }?.speed ?: 0f) * 3.6f).roundToInt()
         Surface(

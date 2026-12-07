@@ -88,7 +88,8 @@ internal object YouTubeCast {
     @Volatile private var playing: YouTubeLounge.Play? = null
     @Volatile private var lastState = YouTubeLounge.STATE_IDLE
 
-    fun enabled(context: Context): Boolean = prefs(context).getBoolean("on", true)
+    /** On, unless switched off or the old phone sync is chosen instead ([CarSyncConfig.nativeLinkSync]). */
+    fun enabled(context: Context): Boolean = prefs(context).getBoolean("on", true) && !CarSyncConfig.nativeLinkSync(context)
     fun setEnabled(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("on", on).apply()
         if (on) start(context) else stop()
@@ -98,7 +99,7 @@ internal object YouTubeCast {
      * The phone's own detection (the Link app opens what plays on the phone here) stays off while the
      * cast receiver is on: the cast replaces it. On again by turning the receiver off.
      */
-    fun replacesMirroring(context: Context): Boolean = enabled(context)
+    fun replacesMirroring(context: Context): Boolean = !CarSyncConfig.nativeLinkSync(context)
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 

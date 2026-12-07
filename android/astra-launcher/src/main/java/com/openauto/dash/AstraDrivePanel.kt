@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -443,12 +444,33 @@ internal object AstraDrive {
             if (q.length < 2) return
             scope.launch {
                 val json = withContext(Dispatchers.IO) {
-                    runCatching { photon(q, lat, lon) }
+                    // nearby first (the nearest Albert Heijn, not the best known one): Nominatim within
+                    // some 8 km, with each place's opening hours; then Photon's (addresses, further away)
+                    val near = async { if (q.length >= 3) runCatching { nominatimNear(q, lat, lon) }.onFailure { Log.w(TAG, "near: ${it.message}") }.getOrNull() else null }
+                    val wide = runCatching { photon(q, lat, lon) }
                         .recoverCatching { Log.w(TAG, "photon: ${it.message}"); nominatim(q, lat, lon) }
                         .onFailure { Log.w(TAG, "search failed: ${it.message}") }
                         .getOrNull()
+                    mergeResults(near.await(), wide)
                 }
                 js("AstraDrive.searchResults($id,${JSONObject.quote(json ?: "")})")
+            }
+        }
+
+        /**
+         * OpenStreetMap's tags (opening hours) of up to 50 places, keys "N123", "W456": Nominatim's
+         * lookup, answered through AstraDrive.osmResult([id], json) (its list, or "" when none came).
+         */
+        @JavascriptInterface
+        fun osmLookup(id: Int, keys: String?) {
+            val ids = keys.orEmpty().split(',').map { it.trim() }.filter { Regex("[NWR][0-9]+").matches(it) }.take(50)
+            if (ids.isEmpty()) { js("AstraDrive.osmResult($id,\"\")"); return }
+            scope.launch {
+                val json = withContext(Dispatchers.IO) {
+                    runCatching { nominatimPaced { httpGet("https://nominatim.openstreetmap.org/lookup?format=json&extratags=1&osm_ids=${ids.joinToString(",")}") } }
+                        .onFailure { Log.w(TAG, "osm lookup: ${it.message}") }.getOrNull()
+                }
+                js("AstraDrive.osmResult($id,${JSONObject.quote(json ?: "")})")
             }
         }
 
@@ -518,9 +540,68 @@ internal object AstraDrive {
     }
 
     private fun photon(q: String, lat: Double, lon: Double): String =
-        httpGet("https://photon.komoot.io/api/?q=${enc(q)}&lat=$lat&lon=$lon&limit=6&lang=default")
+        httpGet("https://photon.komoot.io/api/?q=${enc(q)}&lat=$lat&lon=$lon&limit=10&lang=default")
 
     /** Nominatim's answer in Photon's shape, so the page reads one format. */
+    /** Nominatim asks for one request a second at most: the page's calls wait their turn. */
+    private val nominatimLock = Any()
+    @Volatile private var nominatimAt = 0L
+    private fun <T> nominatimPaced(call: () -> T): T = synchronized(nominatimLock) {
+        val wait = 1_100L - (android.os.SystemClock.elapsedRealtime() - nominatimAt)
+        if (wait > 0) Thread.sleep(wait)
+        try { call() } finally { nominatimAt = android.os.SystemClock.elapsedRealtime() }
+    }
+
+    /** Places called [q] within some 8 km of the car, nearest first, with their opening hours (Photon's shape). */
+    private fun nominatimNear(q: String, lat: Double, lon: Double): String {
+        val box = String.format(java.util.Locale.US, "%.4f,%.4f,%.4f,%.4f", lon - 0.12, lat + 0.075, lon + 0.12, lat - 0.075)
+        val arr = JSONArray(nominatimPaced {
+            httpGet("https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&extratags=1&limit=15&viewbox=$box&bounded=1&q=${enc(q)}")
+        })
+        return photonShape(arr)
+    }
+
+    /** [near] (nearby, first) and [wide] together, each place once (by its OpenStreetMap id). */
+    private fun mergeResults(near: String?, wide: String?): String? {
+        if (near == null) return wide
+        val out = JSONArray()
+        val seen = HashSet<String>()
+        for (src in listOf(near, wide)) {
+            val feats = runCatching { JSONObject(src ?: return@runCatching null).optJSONArray("features") }.getOrNull() ?: continue
+            for (i in 0 until feats.length()) {
+                val f = feats.getJSONObject(i)
+                val p = f.optJSONObject("properties") ?: continue
+                val key = p.optString("osm_type") + p.optString("osm_id")
+                if (key.length > 1 && !seen.add(key)) continue
+                out.put(f)
+            }
+        }
+        return JSONObject().put("type", "FeatureCollection").put("features", out).toString()
+    }
+
+    /** Nominatim's list as Photon's GeoJSON (what the page reads), with osm_type/osm_id and opening_hours. */
+    private fun photonShape(arr: JSONArray): String {
+        val features = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val a = o.optJSONObject("address") ?: JSONObject()
+            val props = JSONObject()
+                .put("name", o.optString("name").ifEmpty { o.optString("display_name").substringBefore(',') })
+                .put("street", a.optString("road"))
+                .put("housenumber", a.optString("house_number"))
+                .put("postcode", a.optString("postcode"))
+                .put("city", a.optString("city").ifEmpty { a.optString("town").ifEmpty { a.optString("village") } })
+                .put("osm_type", when (o.optString("osm_type")) { "node" -> "N"; "way" -> "W"; "relation" -> "R"; else -> "" })
+                .put("osm_id", o.optLong("osm_id"))
+            o.optJSONObject("extratags")?.optString("opening_hours")?.takeIf { it.isNotBlank() }?.let { props.put("opening_hours", it) }
+            features.put(
+                JSONObject().put("type", "Feature").put("properties", props)
+                    .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(o.optString("lon").toDouble()).put(o.optString("lat").toDouble())))
+            )
+        }
+        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
+    }
+
     private fun nominatim(q: String, lat: Double, lon: Double): String {
         val box = String.format(java.util.Locale.US, "%.4f,%.4f,%.4f,%.4f", lon - 1.0, lat + 0.7, lon + 1.0, lat - 0.7)
         val arr = JSONArray(httpGet("https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&viewbox=$box&bounded=0&q=${enc(q)}"))
@@ -940,6 +1021,8 @@ internal fun AstraDrivePanel(modifier: Modifier = Modifier, frame: String = "ful
         AndroidView(factory = { container }, modifier = Modifier.matchParentSize())
         // a test drive on the full map: its speed by hand, live (the car eases to it)
         if (frame == "full") TestDriveSpeed(Modifier.align(androidx.compose.ui.Alignment.BottomEnd))
+        // the speed allowed here, at the left above the route's bar
+        if (frame == "full") SpeedLimitSign(Modifier.align(androidx.compose.ui.Alignment.BottomStart).padding(start = 14.dp, bottom = 78.dp))
     }
 }
 

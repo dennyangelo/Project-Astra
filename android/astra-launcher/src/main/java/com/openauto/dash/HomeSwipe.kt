@@ -3,6 +3,7 @@ package com.openauto.dash
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -35,15 +36,19 @@ internal fun Modifier.homeSwipeUp(onSwipe: () -> Unit): Modifier = composed {
  */
 internal object NoHomeSwipe {
     val zones = ConcurrentHashMap<Any, Rect>()
-    fun covers(p: Offset): Boolean = zones.values.any { it.contains(p) }
+    /** Which zones count now (a zone keeps its bounds while switched off: its layout need not change). */
+    val active = ConcurrentHashMap<Any, Boolean>()
+    fun covers(p: Offset): Boolean = zones.entries.any { (k, r) -> active[k] == true && r.contains(p) }
 }
 
 /** A swipe up over this is left to it (while [enabled]): see [NoHomeSwipe]. */
 internal fun Modifier.noHomeSwipe(enabled: Boolean = true): Modifier = composed {
     val key = remember { Any() }
-    DisposableEffect(key) { onDispose { NoHomeSwipe.zones.remove(key) } }
-    if (!enabled) NoHomeSwipe.zones.remove(key)
-    onGloballyPositioned { if (enabled) NoHomeSwipe.zones[key] = it.boundsInRoot() else NoHomeSwipe.zones.remove(key) }
+    DisposableEffect(key) { onDispose { NoHomeSwipe.zones.remove(key); NoHomeSwipe.active.remove(key) } }
+    // on every change of [enabled], not only on a new layout (switching to the look-around view
+    // changes nothing in the layout: the zone stayed off and a swipe on the map switched the screen)
+    SideEffect { NoHomeSwipe.active[key] = enabled }
+    onGloballyPositioned { NoHomeSwipe.zones[key] = it.boundsInRoot() }
 }
 
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.swipeUp(origin: FloatArray, onSwipe: () -> Unit) {

@@ -215,8 +215,14 @@ class MainActivity : ComponentActivity() {
         takeOffer(intent)
     }
 
+    override fun onPause() {
+        super.onPause()
+        CarKeyboardPrompt.inFront = false
+    }
+
     override fun onResume() {
         super.onResume()
+        CarKeyboardPrompt.inFront = true
         resumes++
         LinkService.sync(this)
         CompanionUpdate.check(this)
@@ -434,6 +440,7 @@ private fun CompanionScreen(resumes: Int, offer: PairingOffer?, onScanned: (Stri
                             onType = { typingCode = true }
                         )
                     }
+                    if (paired) item { LinkHoldCard(connected) }
                     updateCard(context, update)
                     if (!paired) {
                         // Nothing is asked before there is a car to give it to.
@@ -1718,4 +1725,25 @@ private fun open(context: Context, intent: Intent): Boolean = try {
     false
 } catch (e: SecurityException) {
     false
+}
+
+
+/** Disconnect from the car here, and connect again: the car does not link while it is cut. */
+@Composable
+private fun LinkHoldCard(connected: Boolean) {
+    val held by LinkServer.held.collectAsState()
+    if (!connected && !held) return
+    Panel {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (held) "Verbinding verbroken" else "Verbonden met de auto",
+                modifier = Modifier.weight(1f)
+            )
+            if (held) Button(onClick = { LinkServer.reconnect() }) { Text("Verbind") }
+            else TextButton(onClick = { LinkServer.disconnect() }) { Text("Verbreek") }
+        }
+    }
 }
