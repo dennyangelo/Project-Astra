@@ -192,6 +192,7 @@ internal object TrafficReports {
     fun camera(context: Context, ahead: CameraAhead) {
         scope.launch {
             val c = ahead.camera
+            if (!RouteCorridor.onMyWay(c.lat, c.lng)) return@launch
             val spot = TrafficSpot(nextId++, TrafficKind.FIXED_CAMERA, "", "OpenStreetMap", c.lat, c.lng, ahead.distanceM, System.currentTimeMillis(), c.limitKmh)
             show(spot)
             beep(TrafficKind.FIXED_CAMERA)
@@ -246,6 +247,12 @@ internal object TrafficReports {
     ) {
         val now = System.currentTimeMillis()
         val where = place(lat, lng, bearing, distanceM)
+        // not on the road the car is going to drive (the route, or straight ahead): no card, no
+        // beep, no voice, and not on the map
+        if (!force && !RouteCorridor.onMyWay(where?.first, where?.second)) {
+            Log.i(TAG, "${kind.name} from $source off the route: skipped")
+            return
+        }
         if (!force) {
             suppressed.entries.removeIf { now - it.value >= SUPPRESS_MS }
             val sKey = suppressKey(kind, where?.first, where?.second)

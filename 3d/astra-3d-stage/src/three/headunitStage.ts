@@ -72,6 +72,7 @@ export const ARROW_FRAGMENT_SHADER = `
   uniform float uMusicEnergy;
   uniform float uTime;
   uniform vec3 uAccent;
+  uniform float uArrowMix;
 
   varying vec2 vUv;
 
@@ -128,7 +129,7 @@ export const ARROW_FRAGMENT_SHADER = `
     }
 
     float edgeFade = 1.0 - smoothstep(0.84, 1.0, r);
-    float arrowTotal = (mainCore * 1.15 + mainGlow * 0.62 + subCore * 0.62 + subGlow * 0.38 + stemMask) * uEnergy * breath;
+    float arrowTotal = (mainCore * 1.15 + mainGlow * 0.62 + subCore * 0.62 + subGlow * 0.38 + stemMask) * uEnergy * breath * uArrowMix;
     float intensity = (emberCore + emberOuter + arrowTotal + pulseWave) * edgeFade;
 
     vec3 hotCoreCol = mix(uAccent, vec3(1.0, 0.62, 0.44), clamp(mainCore * 0.42 + pulseWave * 0.35, 0.0, 0.50));
@@ -173,6 +174,7 @@ const UNIFORM_GROUND_FRAGMENT_SHADER = `
   uniform float uStopGreen;
   uniform float uEmergency;
   uniform float uEmergencyPhase;
+  uniform float uFxOnly;
   uniform float uCarX;
   uniform float uMusicEnergy;
   uniform float uMusicBeat;
@@ -302,6 +304,10 @@ const UNIFORM_GROUND_FRAGMENT_SHADER = `
       float gpsGlow = exp(-max(0.0, dGpsChev) * 4.8) * 0.26;
       col += pureWhite * (gpsCore * 0.96 + gpsGlow) * routeSpan * routeVis;
 
+      // on the map the map's own street is the road: only the scene's light effects are drawn
+      // (added onto it), not the stage's asphalt, rails and chevrons
+      if (uFxOnly > 0.5) col = vec3(0.0);
+
       // 3. Stoplight luminous horizontal stop-bar ahead at z = +5.4m
       if (uStopVis > 0.01) {
         float barDist = abs(z - 5.4);
@@ -386,7 +392,7 @@ const UNIFORM_GROUND_FRAGMENT_SHADER = `
     }
 
     // 5. SUBTLE, REFINED AUTOMOTIVE MUSIC LIGHT REACTION (velvety underglow + silky rail/grid pulse, NO spiky shapes!)
-    if (uMusicEnergy > 0.01) {
+    if (uMusicEnergy > 0.01 && uFxOnly < 0.5) {
       vec2 carRel = vec2((x - uCarX) * 0.85, z * 0.42);
       float distSq = dot(carRel, carRel);
 
@@ -673,6 +679,7 @@ export function buildHeadunitStage(
       uMusicEnergy: { value: 0.0 },
       uTime: { value: 0.0 },
       uAccent: { value: accentColor.clone() },
+      uArrowMix: { value: 1.0 },
     },
     vertexShader: ARROW_VERTEX_SHADER,
     fragmentShader: ARROW_FRAGMENT_SHADER,
@@ -699,6 +706,7 @@ export function buildHeadunitStage(
       uStopGreen: { value: 0.0 },
       uEmergency: { value: 0.0 },
       uEmergencyPhase: { value: 0.0 },
+      uFxOnly: { value: 0.0 },
       uCarX: { value: 0.0 },
       uMusicEnergy: { value: 0.0 },
       uMusicBeat: { value: 0.0 },
@@ -801,6 +809,11 @@ export function buildHeadunitStage(
     group,
     setOnMap(on: boolean) {
       onMap = on;
+      // on the map the road only adds its light effects (emergency sweep, stop bar) onto the map's
+      // street; shown only while one of them is on (update)
+      roadMat.uniforms.uFxOnly.value = on ? 1 : 0;
+      roadMat.blending = on ? THREE.AdditiveBlending : THREE.NormalBlending;
+      roadMat.needsUpdate = true;
       if (on) { arrowMesh.visible = false; roadMesh.visible = false; poleInst.visible = false; beaconInst.visible = false; }
       else roadMesh.visible = true;
     },
@@ -832,6 +845,7 @@ export function buildHeadunitStage(
       roadMat.uniforms.uStopGreen.value = state.stoplightIsGreen;
       roadMat.uniforms.uEmergency.value = state.emergencyIntensity;
       roadMat.uniforms.uEmergencyPhase.value = state.emergencyPhase;
+      if (onMap) roadMesh.visible = roadVis > 0.01 && (state.emergencyIntensity > 0.01 || state.stoplightVisibility > 0.01);
       roadMat.uniforms.uCarX.value = state.carLateralX;
       roadMat.uniforms.uMusicEnergy.value = state.musicEnergy;
       roadMat.uniforms.uMusicBeat.value = state.musicBeat;

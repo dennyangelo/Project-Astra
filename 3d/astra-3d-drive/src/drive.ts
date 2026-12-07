@@ -11,7 +11,7 @@ import maplibregl, { Map as MlMap, GeoJSONSource, StyleSpecification } from 'map
 import * as THREE from 'three';
 import { AstraCarLayer } from './carLayer';
 import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset } from './geo';
-import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, streetLamp, trafficLight, updateEmergencyGuide } from './scenery';
+import { cornerBoard, emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, streetLamp, trafficLight, updateEmergencyGuide } from './scenery';
 
 // ---------------------------------------------------------------------------------------------
 // Settings (all adjustable from Astra's settings through AstraDrive.setPrefs)
@@ -58,7 +58,7 @@ const prefs: DrivePrefs = {
   quality: 1.5,
   motionBlur: 0.35,
   transitionMs: 1600,
-  pitch: 66,
+  pitch: 78,
   zoomSlow: 20.5,
   zoomFast: 19.5,
   buildingColor: 'astra',
@@ -190,19 +190,70 @@ let neonAt = 0;
 let lamps: { m: number; obj: THREE.Group; setBeat: (level: number) => void }[] = [];
 
 function rebuildRouteLamps(): void {
-  for (const l of lamps) car.remove(l.obj);
+  for (const l of lamps) removeRoadside(l.obj);
   lamps = [];
   if (!route || !neonVisible()) return;
   const stepM = Math.max(48, route.length / 12);
   let idx = 0;
   for (let m = 24; m < route.length - 20 && lamps.length < 12; m += stepM) {
+    // never in a junction: a lamp there stands on the crossing street
+    if (steps.some((st) => Math.abs(st.at - m) < 30)) continue;
     const a = route.at(m);
     const side = idx % 2 === 0 ? 1 : -1;
     const lamp = streetLamp();
     lamp.group.rotation.y = ((a.bearing + (side > 0 ? 90 : -90)) * Math.PI) / 180;
-    car.placeAt(lamp.group, offset(a.p, (a.bearing + side * 90 + 360) % 360, 7.5), 0);
+    placeRoadside(lamp.group, a.p, (a.bearing + side * 90 + 360) % 360, 7.5);
     lamps.push({ m, obj: lamp.group, setBeat: lamp.setBeat });
     idx++;
+  }
+}
+
+// ---- things beside the road --------------------------------------------------------------------
+// Lamps, traffic lights and corner boards are put a few metres beside the route line; on a wide
+// road, or where another street runs there, that is on the tarmac. Once each is on screen, the
+// drawn roads under it are looked up, and it steps further out until it stands beside them.
+
+interface Roadside { obj: THREE.Object3D; base: LngLat; dir: number; dist: number; checked: boolean; tries: number }
+let roadside: Roadside[] = [];
+let roadLayerIds: string[] | null = null;
+let roadsideAt = 0;
+
+function placeRoadside(obj: THREE.Object3D, base: LngLat, dir: number, dist: number, alt = 0): void {
+  car.placeAt(obj, offset(base, dir, dist), alt);
+  roadside.push({ obj, base, dir, dist, checked: false, tries: 0 });
+}
+
+function removeRoadside(obj: THREE.Object3D): void {
+  car.remove(obj);
+  roadside = roadside.filter((r) => r.obj !== obj);
+}
+
+/** The map's road layers (fill and edge, not paths, rails or tunnels): what "on the road" means. */
+function roadLayers(): string[] {
+  return roadLayerIds ??= map.getStyle().layers
+    .filter((l) => l.type === 'line' && (l as any)['source-layer'] === 'transportation' && !/rail|transit|path|ferry|aerialway|tunnel|bridge_casing/.test(l.id))
+    .map((l) => l.id);
+}
+
+function checkRoadside(now: number): void {
+  if (now - roadsideAt < 200 || !car.pos || flying || car.studioMode || !roadside.length) return;
+  roadsideAt = now;
+  const c = map.getCanvas();
+  const W = c.clientWidth, H = c.clientHeight;
+  let looked = 0;
+  for (const r of roadside) {
+    if (r.checked || looked >= 4) continue;
+    const at = offset(r.base, r.dir, r.dist);
+    if (distanceM(at, car.pos) > 260) continue;
+    const pt = map.project(at as any);
+    if (pt.x < 4 || pt.y < 4 || pt.x > W - 4 || pt.y > H - 4) continue;
+    looked++;
+    const onRoad = map.queryRenderedFeatures([[pt.x - 3, pt.y - 3], [pt.x + 3, pt.y + 3]] as any, { layers: roadLayers() }).length > 0;
+    if (!onRoad) { r.checked = true; continue; }
+    r.tries++;
+    if (r.tries > 7) { r.checked = true; r.obj.scale.setScalar(0.0001); continue; } // no free spot: rather none
+    r.dist += 2.5;
+    car.moveTo(r.obj, offset(r.base, r.dir, r.dist));
   }
 }
 
@@ -210,30 +261,53 @@ function rebuildRouteLamps(): void {
  * The road glow on the music: one paint update when the beat moved enough, at most ~15 a second
  * (each update repaints the roads, not the tiles' layout), plus reactive neon streetlamps along the route.
  */
-function pulseNeon(now: number): void {
+let beatEnv = 0;
+function pulseNeon(now: number, dt: number): void {
   if (!map.getLayer('astra-neon') || !neonVisible()) return;
   const beat = (prefs.mapMusic > 0.01 || prefs.musicLights > 0.01)
     ? car.inputs.musicBeat * Math.max(prefs.mapMusic, prefs.musicLights)
     : 0;
-  for (let i = 0; i < lamps.length; i++) lamps[i].setBeat(beat);
-  const target = Math.min(0.95, neonBase() + beat * 0.6);
-  if (Math.abs(target - neonShown) < 0.04 || now - neonAt < 66) return;
+  // a kick lights the edges at once and they die away softly (not on/off with every sample)
+  beatEnv = Math.max(beat, beatEnv * Math.exp(-dt / 0.24));
+  for (let i = 0; i < lamps.length; i++) lamps[i].setBeat(beatEnv);
+  const target = Math.min(1, neonBase() + beatEnv * 0.85);
+  if (Math.abs(target - neonShown) < 0.015 || now - neonAt < 33) return;
   neonShown = target;
   neonAt = now;
-  map.setPaintProperty('astra-neon', 'line-opacity', target);
-  map.setPaintProperty('astra-neon-core', 'line-opacity', Math.min(1, target * 1.8));
+  map.setPaintProperty('astra-neon', 'line-opacity', target * 0.8);
+  map.setPaintProperty('astra-neon-core', 'line-opacity', Math.min(1, target * 1.4));
 }
 
-/** Road width in pixels by class, from a thread at zoom 12 to a wide band at zoom 21. */
+/** Where the car was last: the latitude the map's metres are worked out for. */
+const LAT0 = (() => { try { const v = JSON.parse(localStorage.getItem('astra.lastSeen') || 'null'); return Array.isArray(v) ? Number(v[1]) || 52 : 52; } catch { return 52; } })();
+/** Metres per CSS pixel at zoom [z] (512 px tiles). */
+function mpp(z: number): number { return (40075016.686 * Math.cos((LAT0 * Math.PI) / 180)) / (512 * 2 ** z); }
+
+/**
+ * A line [m] metres wide on the ground: from zoom 15 in it grows exactly as the streets and the
+ * car do (base 2), so zooming never makes it look thinner or fatter than the road it lies on.
+ * Far out it keeps [minPx] so it can still be seen.
+ */
+function metres(m: number, minPx = 1): any {
+  return ['interpolate', ['exponential', 2], ['zoom'], 12, Math.max(minPx, m / mpp(12)), 15, Math.max(minPx, m / mpp(15)), 22, m / mpp(22)];
+}
+
+/** The streets' widths on the ground by class (metres; the car is drawn [DrivePrefs.carScale] times life size). */
+const ROAD_M = { motorway: 18, primary: 14, secondary: 12, tertiary: 10.5, minor: 8, service: 5 };
+
+/** Road width by class: a thread far out, from zoom 15 its real (scaled) width in metres. */
 function roadWidth(k: number): any {
-  const w = (motorway: number, primary: number, secondary: number, tertiary: number, minor: number, service: number) =>
-    ['match', ['get', 'class'], ['motorway', 'trunk'], motorway * k, 'primary', primary * k, 'secondary', secondary * k,
-      'tertiary', tertiary * k, ['minor', 'residential', 'living_street', 'unclassified'], minor * k, service * k];
-  return ['interpolate', ['exponential', 1.75], ['zoom'],
-    12, w(2.4, 1.8, 1.4, 1.1, 0.7, 0.4),
-    16, w(16, 12, 10, 8, 6, 3),
-    19, w(84, 64, 54, 46, 38, 20),
-    21, w(260, 200, 170, 150, 120, 64)];
+  const classes: [any, number, number][] = [
+    // class, metres, pixels at zoom 12
+    [['motorway', 'trunk'], ROAD_M.motorway, 2.4], ['primary', ROAD_M.primary, 1.8], ['secondary', ROAD_M.secondary, 1.4],
+    ['tertiary', ROAD_M.tertiary, 1.1], [['minor', 'residential', 'living_street', 'unclassified'], ROAD_M.minor, 0.7],
+  ];
+  const w = (f: (m: number, px12: number) => number) =>
+    ['match', ['get', 'class'], ...classes.flatMap(([c, m, px]) => [c, f(m * k, px * k)]), f(ROAD_M.service * k, 0.4 * k)];
+  return ['interpolate', ['exponential', 2], ['zoom'],
+    12, w((_m, px) => px),
+    15, w((m) => m / mpp(15)),
+    22, w((m) => m / mpp(22))];
 }
 
 /** The buildings' colour: 'astra' = dark red, brighter with height (the old map's), else one colour. */
@@ -262,51 +336,55 @@ function addOwnLayers(): void {
   // route: a soft wide glow under a crisp core
   map.addSource('route', { type: 'geojson', data: emptyFc(), lineMetrics: true });
   map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 8, 19, 46, 21, 120], 'line-opacity': 0.22, 'line-blur': 10 } }, beforeLabels);
+    paint: { 'line-color': prefs.routeColor, 'line-width': metres(10, 8), 'line-opacity': 0.2, 'line-blur': metres(4, 4) } }, beforeLabels);
   // a black edge between the glow and the core: on a map of red neon streets the route is the one
   // line with a hard dark outline, so it reads first at a glance
   map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#000000', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 5, 19, 26, 21, 70], 'line-opacity': 0.85 } }, beforeLabels);
+    paint: { 'line-color': '#000000', 'line-width': metres(4.6, 5), 'line-opacity': 0.85 } }, beforeLabels);
   map.addLayer({ id: 'route-core', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': prefs.routeColor, 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2.5, 19, 16, 21, 44], 'line-opacity': 0.95 } }, beforeLabels);
+    paint: { 'line-color': prefs.routeColor, 'line-width': metres(3.4, 2.5), 'line-opacity': 0.95 } }, beforeLabels);
   // a white-hot centre: on a map of red roads the route still reads first
   map.addLayer({ id: 'route-heart', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#ffe6e2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 19, 5.5, 21, 13], 'line-opacity': 0.95, 'line-blur': 0.5 } }, beforeLabels);
+    paint: { 'line-color': '#ffe6e2', 'line-width': metres(0.7, 1), 'line-opacity': 0.95, 'line-blur': 0.5 } }, beforeLabels);
   // the next turn, drawn on the road: a white arrow along the route through the corner, with a
   // black edge and an arrowhead where the turn ends (filled from updateGuidance, 400 m before it)
   map.addSource('route-turn', { type: 'geojson', data: emptyFc() });
   map.addLayer({ id: 'route-turn-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
-    paint: { 'line-color': '#000000', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 5, 19, 22, 21, 58], 'line-opacity': 0.9 } }, beforeLabels);
+    paint: { 'line-color': '#000000', 'line-width': metres(3.8, 5), 'line-opacity': 0.9 } }, beforeLabels);
   map.addLayer({ id: 'route-turn-head-casing', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'Polygon'],
     layout: { 'line-join': 'round' },
-    paint: { 'line-color': '#000000', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 19, 4, 21, 10], 'line-opacity': 0.9 } }, beforeLabels);
+    paint: { 'line-color': '#000000', 'line-width': metres(0.8, 1), 'line-opacity': 0.9 } }, beforeLabels);
   map.addLayer({ id: 'route-turn', type: 'line', source: 'route-turn', filter: ['==', ['geometry-type'], 'LineString'],
     layout: { 'line-cap': 'butt', 'line-join': 'round' },
-    paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 3, 19, 14, 21, 38] } }, beforeLabels);
+    paint: { 'line-color': '#ffffff', 'line-width': metres(2.4, 3) } }, beforeLabels);
   map.addLayer({ id: 'route-turn-head', type: 'fill', source: 'route-turn', filter: ['==', ['geometry-type'], 'Polygon'],
     paint: { 'fill-color': '#ffffff', 'fill-antialias': true } }, beforeLabels);
 
-  // neon: every street a lit tube (a thin bright core in a glow), under the route; it is also
-  // what pulses on the music. Two line layers: two draws per tile.
+  // neon: the streets' edges lit, a glowing line along each kerb (the road surface stays dark);
+  // it is also what lights up on the music. Drawn under the roads themselves, so where streets
+  // cross, the tarmac covers the edges and the glow is only along the kerbs. Two line layers.
   const neonRoads: any = ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service'], true, false];
   const neonLayout: any = { 'line-cap': 'round', 'line-join': 'round', visibility: neonVisible() ? 'visible' : 'none' };
+  const underRoads = map.getStyle().layers.find((l) => (l as any)['source-layer'] === 'transportation' && l.type === 'line')?.id ?? 'route-glow';
   map.addLayer({
-    id: 'astra-neon', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 12, filter: neonRoads, layout: neonLayout,
+    id: 'astra-neon', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 13, filter: neonRoads, layout: neonLayout,
     paint: {
       'line-color': '#ff2416',
-      'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 5, 19, 22, 21, 44],
-      'line-blur': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 3, 19, 12, 21, 24],
-      'line-opacity': neonBase(),
+      'line-gap-width': roadWidth(1.02),
+      'line-width': metres(3.2, 3),
+      'line-blur': metres(2.6, 2),
+      'line-opacity': neonBase() * 0.8,
     },
-  }, 'route-glow');
+  }, underRoads);
   map.addLayer({
-    id: 'astra-neon-core', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 12, filter: neonRoads, layout: neonLayout,
+    id: 'astra-neon-core', type: 'line', source: vector, 'source-layer': 'transportation', minzoom: 13, filter: neonRoads, layout: neonLayout,
     paint: {
-      'line-color': '#ff7062',
-      'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 0.8, 19, 2.6, 21, 4.5],
-      'line-blur': 0.8,
-      'line-opacity': Math.min(1, neonBase() * 1.8),
+      'line-color': '#ff8070',
+      'line-gap-width': roadWidth(1.04),
+      'line-width': metres(0.45, 0.8),
+      'line-blur': 0.6,
+      'line-opacity': Math.min(1, neonBase() * 1.4),
     },
   }, 'route-glow');
 
@@ -342,7 +420,7 @@ function addOwnLayers(): void {
       // as low as its neighbours while driving close in; real height in the arrival shot
       'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 18.6, ['+', ['get', 'h'], 0.4], 19.6, ['+', ['min', ['*', ['get', 'h'], 0.45], 11], 0.4]],
       'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 18.6, ['get', 'b'], 19.6, ['min', ['*', ['get', 'b'], 0.45], 11]],
-      'fill-extrusion-opacity': 0.92,
+      'fill-extrusion-opacity': 1,
     },
   }, beforeLabels);
 
@@ -557,9 +635,12 @@ function frame(now: number): void {
   if (destPlate) car.faceCamera(destPlate);
   if (emergency) updateEmergencyGuide(emergency, now, emergencySide);
   pulseDestination(now);
-  pulseNeon(now);
+  pulseNeon(now, dt);
   updateAmbient(now);
   updateBlur();
+  updateFog();
+  checkRoadside(now);
+  if (corner) corner.board.update(now, corner.k = Math.min(1, corner.k + dt * 2.5));
   map.triggerRepaint();
   requestAnimationFrame(frame);
 }
@@ -593,11 +674,12 @@ function followCamera(dt: number): void {
   const mini = frameKind === 'minimap';
   // the circle looks down from higher up, like a game's minimap: the car in the middle, the
   // streets around it; same smoothing, so going from one to the other is a camera move
-  const zoomTarget = mini ? 17.7 - Math.min(1, v / 30) * 0.6 : baseZoomTarget() + zoomBias;
+  const zoomTarget = mini ? 18.3 - Math.min(1, v / 30) * 0.6 : baseZoomTarget() + zoomBias;
   // further out, the camera looks more straight down (like any map): over the town, not across it
-  const outK = Math.min(1, Math.max(0, -zoomBias / 6));
-  const pitchTarget = mini ? 38 : (stopped ? prefs.pitch - 6 : prefs.pitch) * (1 - outK) + 30 * outK;
-  padFrac += ((mini ? 0 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.6));
+  const outK = mini ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
+  // the circle tilts as far as the full map: the car low in it, the road ahead filling it
+  const pitchTarget = mini ? prefs.pitch - 4 : (stopped ? prefs.pitch - 6 : prefs.pitch) * (1 - outK) + 30 * outK;
+  padFrac += ((mini ? 0.34 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.6));
   camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
   camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.9));
   camBearing = (camBearing + angleDiff(camBearing, car.heading) * (1 - Math.exp(-dt / 0.55)) + 360) % 360;
@@ -624,6 +706,33 @@ function setView(next: View): void {
       duration: prefs.transitionMs,
     }).then(() => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fog: the far streets and buildings fade into the night instead of appearing at the edge of what
+// is loaded. A gradient over the map (under the cards), from 150 m ahead (clear) to 330 m (gone),
+// moved with the camera every frame; zoomed out it moves off the top of the screen.
+
+const fogEl = () => document.getElementById('fog') as HTMLDivElement | null;
+let fogKey = '';
+function updateFog(): void {
+  const el = fogEl();
+  if (!el || !map || !car.pos) return;
+  const s = Math.min(16, Math.max(1, 2 ** (20.5 - map.getZoom())));
+  const b = map.getBearing();
+  const centre = map.getCenter().toArray() as LngLat;
+  const yNear = map.project(offset(centre, b, 70 * s) as any).y;
+  const yFar = map.project(offset(centre, b, 260 * s) as any).y;
+  const hex = AMBIENT_LOOK[ambient ?? 'night'].bg;
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',');
+  const bg = `rgba(${rgb},1)`, clear = `rgba(${rgb},0)`;
+  const ok = Number.isFinite(yNear) && Number.isFinite(yFar) && yFar < yNear && yNear > 0;
+  const key = ok ? `${Math.round(yFar)}|${Math.round(yNear)}|${bg}` : 'off';
+  if (key === fogKey) return;
+  fogKey = key;
+  el.style.background = ok
+    ? `linear-gradient(to bottom, ${bg} 0px, ${bg} ${Math.max(0, Math.round(yFar))}px, rgba(${rgb},0.55) ${Math.round(yFar + (yNear - yFar) * 0.3)}px, ${clear} ${Math.round(yNear)}px)`
+    : 'none';
 }
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -809,6 +918,7 @@ function setRoute(line: LngLat[], osrmSteps: any[]): void {
   (window as any).__routeLine = line; // DevTools / emulator drive tests
   route = new RouteLine(line);
   alongM = 0;
+  car.setTrack(route);
   car.arrows.setRoute(line);
   showTurnArrow(null);
   car.pulse();
@@ -823,12 +933,13 @@ function setRoute(line: LngLat[], osrmSteps: any[]): void {
   (map.getSource('route') as GeoJSONSource).setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
   document.body.dataset.routing = '1';
   rebuildRouteLamps();
+  setReports(lastReports);
   if (prefs.trafficLights) loadSignals(line);
 }
 
 /** OSM traffic lights within 20 m of the route, once per route (one Overpass request). */
 async function loadSignals(line: LngLat[]): Promise<void> {
-  for (const s of signals) car.remove(s.obj);
+  for (const s of signals) removeRoadside(s.obj);
   signals = [];
   if (!route) return;
   let s = 90, w = 180, n = -90, e = -180;
@@ -851,7 +962,7 @@ async function loadSignals(line: LngLat[]): Promise<void> {
       if (signals.some((x) => Math.abs(x.m - m) < 25)) continue; // one per junction
       const obj = trafficLight();
       obj.scale.setScalar(1.4);
-      car.placeAt(obj, offset(route.at(m).p, (route.at(m).bearing + 90) % 360, 6), 0);
+      placeRoadside(obj, route.at(m).p, (route.at(m).bearing + 90) % 360, 6);
       signals.push({ p, m, obj });
     }
     log(`traffic lights on route: ${signals.length}`);
@@ -868,7 +979,10 @@ function updateGuidance(now: number): void {
   if (leftM < 25 && destination) arrive();
   // every step the card shows with a bend in it (also "continue right" / "new name left")
   const bends = !!next && (/turn|fork|ramp|end of road|roundabout|rotary|merge/.test(next.type) || /left|right/.test(next.modifier ?? ''));
-  showTurnArrow(next && bends && next.type !== 'arrive' && next.at - alongM < 400 ? next.at : null);
+  const turnAt = next && bends && next.type !== 'arrive' && next.at - alongM < 400 ? next.at : null;
+  showTurnArrow(turnAt);
+  showCorner(turnAt != null && next && /left|right/.test(next.modifier ?? '') && !/slight/.test(next.modifier ?? '') && !/roundabout|rotary/.test(next.type)
+    ? { at: turnAt, dir: /left/.test(next.modifier ?? '') ? -1 : 1 } : null);
   if (next) {
     const dist = next.at - alongM;
     renderManeuver(next, dist);
@@ -903,17 +1017,33 @@ function showTurnArrow(atM: number | null): void {
   const pts: LngLat[] = [];
   for (let m = from; m < to - 5; m += 2) pts.push(route.at(m).p);
   if (pts.length < 2) { src.setData(emptyFc()); return; }
-  // the head: a triangle from the shaft's end, 7 m long and 8 m across, pointing along the road
+  // the head: a triangle from the shaft's end, 5.5 m long and 6 m across, pointing along the road
   const base = route.at(to - 5).p;
   const b = bearingDeg(route.at(to - 9).p, route.at(to).p);
   pts.push(base);
-  const tip = offset(base, b, 7);
-  const l = offset(base, b - 90, 4);
-  const r = offset(base, b + 90, 4);
+  const tip = offset(base, b, 5.5);
+  const l = offset(base, b - 90, 3);
+  const r = offset(base, b + 90, 3);
   src.setData({ type: 'FeatureCollection', features: [
     { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts } },
     { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[l, tip, r, l]] } },
   ] });
+}
+
+/** The board past the next real corner (not a slight bend, not a roundabout); null takes it away. */
+let corner: { at: number; board: ReturnType<typeof cornerBoard>; k: number } | null = null;
+function showCorner(c: { at: number; dir: number } | null): void {
+  if (corner && c && corner.at === c.at) return;
+  if (corner) { removeRoadside(corner.board.group); corner = null; }
+  if (!c || !route) return;
+  const t = route.at(c.at).p;
+  const bIn = bearingDeg(route.at(Math.max(0, c.at - 15)).p, t);
+  const board = cornerBoard(c.dir);
+  board.group.scale.setScalar(1.5);
+  // facing the car as it comes up to the corner, across the street it turns into
+  board.group.rotation.y = (((bIn + 180) % 360) * Math.PI) / 180;
+  placeRoadside(board.group, t, bIn, 9);
+  corner = { at: c.at, board, k: 0 };
 }
 
 function arrive(): void {
@@ -924,10 +1054,12 @@ function arrive(): void {
 /** Ends the route without a word (stopped, or Astra cleared it); the destination goes with it. */
 function endRoute(): void {
   route = null;
+  car.setTrack(null);
   car.arrows.setRoute(null);
   steps = [];
-  for (const l of lamps) car.remove(l.obj);
+  for (const l of lamps) removeRoadside(l.obj);
   lamps = [];
+  showCorner(null);
   (map.getSource('route') as GeoJSONSource)?.setData(emptyFc());
   showTurnArrow(null);
   document.body.dataset.routing = '0';
@@ -935,6 +1067,7 @@ function endRoute(): void {
   destination = null;
   (map.getSource('dest-building') as GeoJSONSource)?.setData(emptyFc());
   if (destPlate) { car.remove(destPlate); destPlate = null; }
+  setReports(lastReports);
 }
 
 const ARROWS: Record<string, string> = {
@@ -1063,12 +1196,26 @@ function highlightBuilding(p: LngLat, housenumber?: string): void {
   }
   const h = best?.h ?? 9;
   if (best) {
-    (map.getSource('dest-building') as GeoJSONSource).setData({ type: 'Feature', properties: { h: best.h, b: best.b }, geometry: best.poly });
+    // a little larger and taller than the building itself: drawn over the same walls at the same
+    // depth the two flickered through each other (the "flashing" building)
+    (map.getSource('dest-building') as GeoJSONSource).setData({ type: 'Feature', properties: { h: best.h + 0.5, b: best.b }, geometry: grown(best.poly, 0.6) });
     destFound = true;
   }
   const at = best ? centroid(best.poly) : p;
   destPlate = houseNumberPlate(housenumber || '★');
   car.placeAt(destPlate, at, h + 6, true);
+}
+
+/** [poly] with every corner moved [m] metres out from its middle. */
+function grown(poly: GeoJSON.Polygon, m: number): GeoJSON.Polygon {
+  const c = centroid(poly);
+  return {
+    type: 'Polygon',
+    coordinates: poly.coordinates.map((ring) => ring.map((pt) => {
+      const d = distanceM(c, pt as LngLat);
+      return d > 0.01 ? offset(pt as LngLat, bearingDeg(c, pt as LngLat), m) : pt;
+    })) as any,
+  };
 }
 
 function ringAreaM2(ring: number[][]): number {
@@ -1078,8 +1225,10 @@ function ringAreaM2(ring: number[][]): number {
   return Math.abs(a / 2);
 }
 
+let destPulseAt = 0;
 function pulseDestination(now: number): void {
-  if (!destFound) return;
+  if (!destFound || now - destPulseAt < 50) return;
+  destPulseAt = now;
   const on = 0.5 + 0.5 * Math.sin(now / 1000 * Math.PI * 2 * 0.9);
   const c = Math.round(0x40 + on * (0xff - 0x40));
   map.setPaintProperty('dest-building', 'fill-extrusion-color', `rgb(${c},${Math.round(c * 0.1)},${Math.round(c * 0.07)})`);
@@ -1213,12 +1362,25 @@ function addReportIcons(): void {
   }
 }
 
-function setReports(list: { lat: number; lon: number; kind: string; label?: string }[]): void {
+type Report = { lat: number; lon: number; kind: string; label?: string };
+let lastReports: Report[] = [];
+
+/** On the road the car is going to drive: within 35 m of the rest of the route (all of them without one). */
+function onRoute(r: Report): boolean {
+  if (!route) return true;
+  const p: LngLat = [r.lon, r.lat];
+  const m = route.project(p, Math.max(0, alongM - 40));
+  return m > alongM - 30 && distanceM(route.at(m).p, p) < 35;
+}
+
+function setReports(list: Report[]): void {
+  lastReports = list;
   for (const o of reportObjs) car.remove(o);
   reportObjs = [];
   const features: GeoJSON.Feature[] = [];
   if (prefs.showReports) {
     for (const r of list) {
+      if (!onRoute(r)) continue;
       const color = REPORT_COLORS[r.kind] ?? '#ff4d2e';
       const kind = REPORT_GLYPHS[r.kind] ? r.kind : 'hazard';
       features.push({ type: 'Feature', properties: { color, kind, label: r.label ?? '' }, geometry: { type: 'Point', coordinates: [r.lon, r.lat] } });
@@ -1231,12 +1393,17 @@ function setReports(list: { lat: number; lon: number; kind: string; label?: stri
 }
 
 let emergency: THREE.Group | null = null;
+let emergencyScene = false;
 let emergencySide: 'left' | 'right' = 'right';
 function setEmergency(active: boolean, side: 'left' | 'right' = 'right', text = ''): void {
   if (!prefs.emergencyGuide) active = false;
   if (!emergency) { emergency = emergencyGuide(); car.attachToCar(emergency); }
   emergency.visible = active;
   emergencySide = side;
+  // its scene: the red and blue light sweeping past on the road, the lane to keep free
+  car.tightDepth = !active;
+  if (active && !car.studioMode && sceneWanted.mode === 'nav_drive') { emergencyScene = true; setScene('emergency'); }
+  else if (!active && emergencyScene) { emergencyScene = false; if (sceneWanted.mode === 'emergency') setScene('nav_drive'); }
   const banner = document.getElementById('emergency')!;
   banner.style.display = active ? 'flex' : 'none';
   banner.querySelector('span')!.textContent = text || (side === 'right' ? 'Hulpdienst nadert: ga naar rechts' : 'Hulpdienst nadert: ga naar links');

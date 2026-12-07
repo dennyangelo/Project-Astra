@@ -81,7 +81,7 @@ internal object AstraDrive {
     val QUALITY = PrefKey.FloatKey("sharpness", 1.5f)
     val MOTION_BLUR = PrefKey.FloatKey("motion_blur", 0.35f)
     val TRANSITION_MS = PrefKey.IntKey("transition_ms", 1600)
-    val PITCH = PrefKey.IntKey("camera_pitch", 66)
+    val PITCH = PrefKey.IntKey("camera_pitch_v2", 78)
     val ZOOM = PrefKey.FloatKey("camera_zoom", 20.5f)
     val CAR_SCALE = PrefKey.FloatKey("car_scale", 2.2f)
     val PLATE = PrefKey.Text("plate", "MAXIMUS")

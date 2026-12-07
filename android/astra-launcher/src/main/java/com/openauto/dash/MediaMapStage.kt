@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
@@ -495,6 +496,17 @@ internal fun MediaMapStageOverlay(modifier: Modifier = Modifier) {
 
         val guidance by InAppNav.guidance.collectAsState()
 
+        // Over the video or the album cover (no map on screen): where to go next, always in view
+        val nav by NavDirections.state.collectAsState()
+        AnimatedVisibility(
+            visible = nav.active && mapReveal < 0.5f && mode != MediaMapStage.StageMode.MAP_MINI_VISUALIZER,
+            enter = fadeIn(tween(260)),
+            exit = fadeOut(tween(200)),
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 18.dp)
+        ) {
+            StageNextTurn(nav, onOpen = { MediaMapStage.setMode(context, MediaMapStage.StageMode.MAP_MINI_VISUALIZER) })
+        }
+
         // Mode 2: GTA-style Circular Astra Minimap + "Waarheen?" destination pill over fullscreen video/album.
         AnimatedVisibility(
             visible = mode == MediaMapStage.StageMode.VIDEO_GTA_MINIMAP && !alertExpanded,
@@ -838,6 +850,43 @@ private fun EmbeddedYouTubeViewport(
     }
 }
 
+/** The next turn over the video or album cover: the arrow, how far, onto which street. Tap = the map. */
+@Composable
+private fun StageNextTurn(nav: NavState, onOpen: () -> Unit) {
+    Surface(
+        onClick = onOpen,
+        color = Color(0xE008080C),
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.widthIn(max = 340.dp).border(1.dp, Color(0x99FF1A12), RoundedCornerShape(22.dp))
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ManeuverIcon(nav, 58.dp)
+            Column {
+                Text(
+                    text = nav.distance.ifBlank { "–" },
+                    color = Color.White,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                if (nav.instruction.isNotBlank()) {
+                    Text(
+                        text = nav.instruction,
+                        color = Color(0xCCFFFFFF),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun GtaCircleMinimap(
     onTapOpenFullMap: () -> Unit,
@@ -854,7 +903,7 @@ private fun GtaCircleMinimap(
     Box(
         modifier = modifier
             .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-            .size(216.dp)
+            .size(300.dp)
             .clip(CircleShape)
             .background(Color(0xFF050505))
     ) {

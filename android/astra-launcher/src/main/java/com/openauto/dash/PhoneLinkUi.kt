@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -324,13 +325,65 @@ internal fun PhonePane() {
 
     SettingsRow(Icons.Filled.AddLink, stringResource(R.string.phone_pair), stringResource(R.string.phone_pair_detail)) { pairing = true }
 
+    // The profile chooser is Astra's own: it no longer needs the Auto app installed.
+    var choosingProfile by remember { mutableStateOf(false) }
+    var profileTick by remember { mutableStateOf(0) }
     SettingsRow(
         Icons.Filled.PhoneAndroid,
         "Choose profile",
-        "Active: ${CarSyncConfig.activeProfileLabel(context)}"
-    ) { CarSyncConfig.openChooseProfile(context) }
+        "Active: ${remember(profileTick) { CarSyncConfig.activeProfileLabel(context) }}"
+    ) { choosingProfile = true }
+    if (choosingProfile) {
+        val profiles = remember(profileTick, phones) { PhoneProfiles.profiles(context, phones) }
+        AlertDialog(
+            modifier = Modifier.astraDialogFrame(),
+            onDismissRequest = { choosingProfile = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Choose profile", color = MaterialTheme.colorScheme.onSurface) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (profiles.isEmpty()) {
+                        Text("No phones yet. Pair one with the code above.", color = DashColors.Muted)
+                    }
+                    profiles.forEach { p ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(DashShape.Medium)
+                                .background(if (p.active) DashColors.AccentInk.copy(alpha = 0.14f) else Color.Transparent)
+                                .clickable {
+                                    PhoneProfiles.choose(context, p.name, p.ip)
+                                    profileTick++
+                                    choosingProfile = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (p.active) Icons.Filled.CheckCircle else Icons.Filled.PhoneAndroid, contentDescription = null,
+                                tint = if (p.active) DashColors.AccentInk else DashColors.TextSecondary, modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, color = DashColors.TextPrimary, style = MaterialTheme.typography.bodyLarge)
+                                val sub = listOfNotNull(
+                                    if (p.linked) "Astra Link" else null,
+                                    p.google.takeIf { it.isNotBlank() },
+                                    if (p.forgotten) "pair again" else null
+                                ).joinToString(" · ")
+                                if (sub.isNotEmpty()) Text(sub, color = DashColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { choosingProfile = false }) { Text("Close", color = DashColors.Muted) }
+            }
+        )
+    }
 
-    val activeProfile = CarSyncConfig.activeProfileLabel(context)
+    val activeProfile = remember(profileTick) { CarSyncConfig.activeProfileLabel(context) }
     var linkedGoogle by remember(activeProfile) { mutableStateOf(CarSyncConfig.googleAccountForProfile(context, activeProfile)) }
     var pickingGoogle by remember { mutableStateOf(false) }
     SettingsRow(

@@ -143,16 +143,6 @@ object CarSyncConfig {
         }
     }
 
-    fun openChooseProfile(context: Context) {
-        val intent = Intent("com.andrerinas.headunitrevived.CHOOSE_PROFILE").apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
-        if (!ok) {
-            Toast.makeText(context, "Install Auto to choose device profiles", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     /** [chosen]: the driver already picked this app over the other one playing (MediaChoice). */
     fun handleOpenMedia(context: Context, msg: OpenMedia, chosen: Boolean = false) {
         val app = msg.app.lowercase()

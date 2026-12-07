@@ -185,3 +185,93 @@ export function streetLamp(): { group: THREE.Group; setBeat: (level: number) => 
     },
   };
 }
+
+/**
+ * The board at a corner, as along a race track: a dark sign with three chevrons pointing the way
+ * the route turns, lit one after the other, standing past the corner and facing the driver.
+ * [dir] -1 = left, +1 = right. Its front is +z (turn it to face the car with rotation.y).
+ */
+export function cornerBoard(dir: number): { group: THREE.Group; update: (now: number, k: number) => void } {
+  const group = new THREE.Group();
+  const w = 5.4, h = 1.7, lift = 1.3;
+  const panel = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ color: 0x070303, transparent: true, opacity: 0.86, side: THREE.DoubleSide, toneMapped: false })
+  );
+  panel.position.y = lift + h / 2;
+  const rim = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.PlaneGeometry(w, h)),
+    new THREE.LineBasicMaterial({ color: RED, transparent: true, opacity: 0.9, toneMapped: false })
+  );
+  rim.position.copy(panel.position);
+  rim.position.z = 0.01;
+  // the legs
+  const legMat = new THREE.MeshBasicMaterial({ color: 0x1a1414, toneMapped: false });
+  for (const x of [-w / 2 + 0.3, w / 2 - 0.3]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, lift, 0.12), legMat);
+    leg.position.set(x, lift / 2, -0.05);
+    group.add(leg);
+  }
+  group.add(panel, rim);
+  // a chevron ">" pointing +x (right) as a flat shape, mirrored for a left turn
+  const shape = new THREE.Shape();
+  const cw = 0.62, ch = 1.25, t = 0.3;
+  shape.moveTo(-cw / 2, ch / 2);
+  shape.lineTo(-cw / 2 + t, ch / 2);
+  shape.lineTo(cw / 2, 0);
+  shape.lineTo(-cw / 2 + t, -ch / 2);
+  shape.lineTo(-cw / 2, -ch / 2);
+  shape.lineTo(cw / 2 - t, 0);
+  shape.closePath();
+  const geo = new THREE.ShapeGeometry(shape);
+  const chevrons: THREE.MeshBasicMaterial[] = [];
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, side: THREE.DoubleSide, toneMapped: false, depthWrite: false });
+    const m = new THREE.Mesh(geo, mat);
+    m.scale.x = dir < 0 ? -1 : 1;
+    m.position.set((i - 1) * 1.35 * (dir < 0 ? -1 : 1), lift + h / 2, 0.02);
+    m.renderOrder = 3;
+    group.add(m);
+    chevrons.push(mat);
+  }
+  // the soft red glow around the board
+  const glow = new THREE.Mesh(
+    new THREE.PlaneGeometry(w * 1.5, h * 2.4),
+    new THREE.MeshBasicMaterial({ map: glowTexture(), color: RED, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide })
+  );
+  glow.position.set(0, lift + h / 2, -0.04);
+  group.add(glow);
+  group.name = 'corner-board';
+  const white = new THREE.Color('#ffffff'), red = new THREE.Color('#ff2b14');
+  return {
+    group,
+    update(now: number, k: number) {
+      // a light running the way of the turn, once every 0.9 s
+      const ph = (now / 900) % 1;
+      chevrons.forEach((mat, i) => {
+        const on = Math.max(0, 1 - Math.abs(ph * 3.4 - i - 0.2) * 1.4);
+        mat.color.copy(red).lerp(white, on);
+        mat.opacity = k * (0.45 + 0.55 * Math.max(on, 0.35));
+      });
+      (glow.material as THREE.MeshBasicMaterial).opacity = k * 0.55;
+      (panel.material as THREE.MeshBasicMaterial).opacity = k * 0.86;
+      (rim.material as THREE.LineBasicMaterial).opacity = k * 0.9;
+      group.visible = k > 0.01;
+    },
+  };
+}
+
+let glowTex: THREE.Texture | null = null;
+function glowTexture(): THREE.Texture {
+  if (glowTex) return glowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 4, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  glowTex = new THREE.CanvasTexture(c);
+  return glowTex;
+}

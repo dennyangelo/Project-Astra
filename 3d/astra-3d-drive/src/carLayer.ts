@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import maplibregl, { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap, MercatorCoordinate } from 'maplibre-gl';
 import type { AstraStationRig } from '../../astra-3d-stage/src/three/buildAstraStation';
 import { createAstraStageEngine, addStudioLights, buildAstraEnvironment, AMBIENT_LOOK, AstraStageEngine, CameraPose } from '../../astra-3d-stage/src/stageCore';
-import { LngLat, angleDiff, offset } from './geo';
+import { LngLat, RouteLine, angleDiff, bearingDeg, distanceM, offset } from './geo';
 import { buildNavBatch, NavBatch } from './navBatch';
 import { ARROW_VERTEX_SHADER, ARROW_FRAGMENT_SHADER } from '../../astra-3d-stage/src/three/headunitStage';
 import { RouteArrows } from './routeArrows';
@@ -48,6 +48,41 @@ const LOCAL_TO_MERCATOR = new THREE.Matrix4().makeRotationX(Math.PI / 2);
 
 interface Fix { p: LngLat; heading: number; speed: number; t: number }
 
+/**
+ * The lead arrow: a crisp chevron on the road just past the car's nose. Under the car it is
+ * hidden by the car itself at a low camera; this one moves out ahead as the camera tilts.
+ */
+const LEAD_FRAGMENT_SHADER = `
+  uniform float uEnergy;
+  uniform float uBeat;
+  uniform float uTime;
+  uniform vec3 uAccent;
+  varying vec2 vUv;
+  float sdChevron(vec2 p, float tipY, float halfW, float back, float thick) {
+    vec2 q = vec2(abs(p.x), p.y);
+    vec2 a = vec2(0.0, tipY);
+    vec2 b = vec2(halfW, tipY - back);
+    vec2 pa = q - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - thick;
+  }
+  void main() {
+    vec2 p = vec2(vUv.x * 2.0 - 1.0, (1.0 - vUv.y) * 2.0 - 1.0);
+    float d1 = sdChevron(p, 0.70, 0.80, 0.62, 0.085);
+    float d2 = sdChevron(p + vec2(0.0, 0.62), 0.70, 0.80, 0.62, 0.06);
+    float aa1 = max(0.008, fwidth(d1) * 1.3);
+    float aa2 = max(0.008, fwidth(d2) * 1.3);
+    float c1 = 1.0 - smoothstep(-aa1 * 0.3, aa1, d1);
+    float c2 = (1.0 - smoothstep(-aa2 * 0.3, aa2, d2)) * 0.5;
+    float g = exp(-max(0.0, d1) * 7.0) * 0.5 + exp(-max(0.0, d2) * 8.0) * 0.25;
+    // a light running from the rear chevron to the front one, and the bass on top
+    float run = 0.8 + 0.2 * sin(uTime * 3.2 - p.y * 2.4);
+    float k = (c1 * 1.15 + c2 + g) * run * (1.0 + uBeat * 0.45) * uEnergy;
+    vec3 col = mix(uAccent, vec3(1.0, 0.95, 0.93), clamp(c1 * 0.9 + c2 * 0.6, 0.0, 0.9));
+    gl_FragColor = vec4(col, clamp(k, 0.0, 1.0));
+  }
+`;
+
 export class AstraCarLayer implements CustomLayerInterface {
   readonly id = 'astra-car';
   readonly type = 'custom' as const;
@@ -83,6 +118,16 @@ export class AstraCarLayer implements CustomLayerInterface {
   /** The shared scene engine (stageCore); its rig lives in this layer's scene while driving. */
   engine: AstraStageEngine | null = null;
   private ember!: THREE.Mesh;
+  private lead!: THREE.Mesh;
+  /** The route the car drives along (its line, not the GPS fixes, carries the car through a bend); null = free. */
+  private track: RouteLine | null = null;
+  private trackM = 0;
+  private onTrack = false;
+  /** How fast the GPS heading turns (degrees/s), from the last two fixes: carried on between fixes. */
+  private fixYawRate = 0;
+  /** Draw the car with its own depth range (sharp, no flicker of its panels); off while far-reaching effects ride along. */
+  tightDepth = true;
+  private readonly mCar = new THREE.Matrix4();
   /** The route's flowing chevrons (routeArrows.ts). */
   readonly arrows = new RouteArrows();
   private pulseAt = -1e9;
@@ -167,6 +212,8 @@ export class AstraCarLayer implements CustomLayerInterface {
         uVisibility: { value: 1 }, uEnergy: { value: 1 }, uPulseRing: { value: 0 },
         uMusicBeat: { value: 0 }, uMusicEnergy: { value: 1 }, uTime: { value: 0 },
         uAccent: { value: new THREE.Color('#ff2b14') },
+        // the halo only: the arrow is the lead chevron (below), which the car never hides
+        uArrowMix: { value: 0 },
       },
       vertexShader: ARROW_VERTEX_SHADER,
       fragmentShader: ARROW_FRAGMENT_SHADER,
@@ -177,6 +224,17 @@ export class AstraCarLayer implements CustomLayerInterface {
     this.ember.position.set(0, 0.012, 0.45);
     this.ember.renderOrder = 2;
     this.extras.add(this.ember);
+    const leadMat = new THREE.ShaderMaterial({
+      uniforms: { uEnergy: { value: 1 }, uBeat: { value: 0 }, uTime: { value: 0 }, uAccent: { value: new THREE.Color('#ff2b14') } },
+      vertexShader: ARROW_VERTEX_SHADER,
+      fragmentShader: LEAD_FRAGMENT_SHADER,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+    this.lead = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), leadMat);
+    this.lead.rotation.x = -Math.PI / 2;
+    this.lead.position.set(0, 0.02, 3.6);
+    this.lead.renderOrder = 2;
+    this.extras.add(this.lead);
     this.worldScene.add(this.arrows.mesh);
   }
 
@@ -199,7 +257,25 @@ export class AstraCarLayer implements CustomLayerInterface {
     const hasEvidence = speed >= 1.2 || movedM >= 2.2;
     const h = (heading != null && hasEvidence) ? heading : this.fix.heading;
     const effectiveP: LngLat = hasEvidence ? p : this.fix.p;
+    // how fast the heading turns between fixes: the car keeps turning at that rate until the next
+    // fix instead of turning in a step once a second
+    const fixDt = Math.max(0.3, (t - this.fix.t) / 1000);
+    const rate = speed > 2 ? angleDiff(this.fix.heading, h) / fixDt : 0;
+    this.fixYawRate = Math.max(-40, Math.min(40, rate));
     this.fix = { p: effectiveP, heading: h, speed: hasEvidence ? speed : 0, t };
+  }
+
+  /** The route the car is on (null = none): while the fixes lie on it, the car follows its line. */
+  setTrack(line: RouteLine | null): void {
+    this.track = line;
+    this.onTrack = false;
+    this.trackM = 0;
+  }
+
+  /** Moves something placed with [placeAt] to another map position. */
+  moveTo(obj: THREE.Object3D, at: LngLat): void {
+    const w = this.worldItems.find((x) => x.obj === obj);
+    if (w) w.at = at;
   }
 
   setPrefs(p: Partial<CarPrefs>): void {
@@ -244,15 +320,20 @@ export class AstraCarLayer implements CustomLayerInterface {
     const f = this.fix;
     if (!f || !this.pos) return;
 
-    // dead reckoning from the last fix, then glide the shown pose towards it
     const since = Math.min(2.5, (now - f.t) / 1000);
-    const predicted = f.speed > 0.4 ? offset(f.p, f.heading, f.speed * since) : f.p;
-    const k = 1 - Math.exp(-dt / 0.35);
-    this.pos = [this.pos[0] + (predicted[0] - this.pos[0]) * k, this.pos[1] + (predicted[1] - this.pos[1]) * k];
-    const dh = angleDiff(this.heading, f.heading);
-    const hk = 1 - Math.exp(-dt / (f.speed > 2 ? 0.28 : 0.6));
     const before = this.heading;
-    this.heading = (this.heading + dh * hk + 360) % 360;
+    if (!this.followTrack(f, since, dt)) {
+      // dead reckoning from the last fix, then glide the shown pose towards it
+      const predicted = f.speed > 0.4 ? offset(f.p, f.heading, f.speed * since) : f.p;
+      const k = 1 - Math.exp(-dt / 0.35);
+      this.pos = [this.pos[0] + (predicted[0] - this.pos[0]) * k, this.pos[1] + (predicted[1] - this.pos[1]) * k];
+      // the heading the fixes are turning towards, carried on at their rate (a bend is one
+      // smooth turn, not a step a second)
+      const aim = f.heading + this.fixYawRate * Math.min(1.2, since);
+      const dh = angleDiff(this.heading, aim);
+      const hk = 1 - Math.exp(-dt / (f.speed > 2 ? 0.3 : 0.6));
+      this.heading = (this.heading + dh * hk + 360) % 360;
+    }
     const rawRate = (angleDiff(before, this.heading) * Math.PI / 180) / dt;
     // Evidence deadband: ignore tiny sub-noise yaw jitters on straight roads
     const rate = Math.abs(rawRate) < 0.045 ? 0 : rawRate;
@@ -316,6 +397,42 @@ export class AstraCarLayer implements CustomLayerInterface {
     au.uTime.value = now / 1000;
     const pr = (now - this.pulseAt) / 1400;
     au.uPulseRing.value = pr > 0 && pr < 1 ? pr : 0;
+    // the lead arrow: further out and longer the flatter the camera looks, so it clears the roof
+    const t = Math.max(0, Math.min(1, (this.map.getPitch() - 50) / 28));
+    this.lead.position.z = 3.5 + t * 4.4;
+    this.lead.scale.set(1 + t * 0.35, 1 + t * 1.5, 1);
+    const lu = (this.lead.material as THREE.ShaderMaterial).uniforms;
+    lu.uEnergy.value = (ignitionOn ? 1 : 0.1) * Math.min(1.8, this.markerBoost);
+    lu.uBeat.value = beat;
+    lu.uTime.value = now / 1000;
+  }
+
+  /**
+   * On a route: the car rides its line. The distance along it runs on at the car's speed and is
+   * pulled gently towards where the fixes say; the heading is the line's direction over a few
+   * metres around the car, so a corner is one rounded, continuous turn. False when off the route.
+   */
+  private followTrack(f: Fix, since: number, dt: number): boolean {
+    const r = this.track;
+    if (!r || !this.pos || f.speed < 0.4) { this.onTrack = false; return false; }
+    const fixM = r.project(f.p, this.onTrack ? Math.max(0, this.trackM - 60) : 0);
+    if (distanceM(r.at(fixM).p, f.p) > 20) { this.onTrack = false; return false; }
+    const target = Math.min(r.length, fixM + f.speed * since);
+    if (!this.onTrack) {
+      this.trackM = r.project(this.pos, Math.max(0, fixM - 80));
+      this.onTrack = true;
+    }
+    this.trackM += f.speed * dt;
+    this.trackM += (target - this.trackM) * (1 - Math.exp(-dt / 0.9));
+    this.trackM = Math.max(0, Math.min(r.length, this.trackM));
+    // the corner cut a little: the middle of a chord of 8 m, as a car takes a bend
+    const a = r.at(this.trackM - 4).p, b = r.at(this.trackM + 4).p;
+    const want: LngLat = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const pk = 1 - Math.exp(-dt / 0.15);
+    this.pos = [this.pos[0] + (want[0] - this.pos[0]) * pk, this.pos[1] + (want[1] - this.pos[1]) * pk];
+    const aim = distanceM(a, b) > 0.5 ? bearingDeg(a, b) : f.heading;
+    this.heading = (this.heading + angleDiff(this.heading, aim) * (1 - Math.exp(-dt / 0.18)) + 360) % 360;
+    return true;
   }
 
   /**
@@ -542,6 +659,7 @@ export class AstraCarLayer implements CustomLayerInterface {
     }
 
     if (!this.studioMode) for (const g of this.glows) g.mesh.visible = g.u.value > 0.003;
+    this.lead.visible = !this.studioMode;
 
     const proj = main.multiply(frame);
     this.camera.projectionMatrix.copy(proj);
@@ -552,6 +670,10 @@ export class AstraCarLayer implements CustomLayerInterface {
     // over everything: the camera is behind it, so only a building between the two could hide it
     this.renderer.render(this.worldScene, this.camera);
     this.renderer.clearDepth();
+    if (this.tightDepth && !this.studioMode && this.carDepth(proj, sc)) {
+      this.camera.projectionMatrix.copy(this.mCar);
+      this.camera.projectionMatrixInverse.copy(this.mCar).invert();
+    }
     this.renderer.render(this.scene, this.camera);
     this.stats.calls = this.renderer.info.render.calls;
     if (!this.warmed) {
@@ -559,6 +681,26 @@ export class AstraCarLayer implements CustomLayerInterface {
       else if (performance.now() - this.firstDrawAt > 5000) this.warmScenes();
     }
     this.stats.triangles = this.renderer.info.render.triangles;
+  }
+
+  /**
+   * The car's own depth range. The map's projection spans from a few metres in front of the
+   * camera to the horizon; at a high tilt that leaves the car's panels, glass and trim too few
+   * depth steps apart, and they flicker through each other. The car is drawn alone (the depth
+   * was cleared), so its range can be just the car: near and far around it, in [mCar].
+   */
+  private carDepth(proj: THREE.Matrix4, scale: number): boolean {
+    const e = proj.elements;
+    const w0 = e[15];
+    const perM = Math.hypot(e[3], e[7], e[11]);
+    if (!(w0 > 0) || !(perM > 0)) return false;
+    const reach = 13 * Math.abs(scale) * perM;
+    const n = Math.max(w0 * 0.02, w0 - reach), f = w0 + reach;
+    if (!(f > n)) return false;
+    const A = (f + n) / (f - n), B = (-2 * f * n) / (f - n);
+    const m = this.mCar.copy(proj).elements;
+    m[2] = A * e[3]; m[6] = A * e[7]; m[10] = A * e[11]; m[14] = A * e[15] + B;
+    return true;
   }
 
   private warmed = false;
