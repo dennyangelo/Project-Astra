@@ -10,12 +10,17 @@
 //     bending the stars behind it (gravitational lensing), Enceladus with its ice plumes
 //   - comets; gamma-ray bursts, more and brighter the louder it plays; at full volume a rain of
 //     falling stars
-//   - a little space dust streaming past with the car's speed
 //   - Astra red through it all: red emission nebulae, stars in red halos, small red galaxies, red
 //     sprites (the lightning high above thunderstorms) flashing on the beat over the horizon, two
 //     red giants colliding, a blood moon in a lunar eclipse
-//   - falling stars come at you out of the distance and pass overhead, as fast as you drive (and
-//     as many as the music is loud)
+//   - wonders of the deep sky now and then: a supernova blowing its shell out, a galaxy cluster
+//     with its lensed arcs, a star nursery (dark pillars lit at their tops), a wormhole showing
+//     another sky, a white dwarf in its planetary nebula, the Sun with its corona, a neutron star
+//     with its disk and jets, a spiral galaxy, Andromeda with her two companions, a magnetar whose
+//     field lines light up on the bass, a great glowing nebula, a drifting field of asteroids
+//   - exoplanets: rocky, gas, ringed, ice, glass rain, lava, ocean, a hot Jupiter glowing on its
+//     night side
+//   - falling stars and space dust are not painted here: they fly through the scene (sceneLayers.ts)
 //
 // It moves with the camera (the sky turns as you turn), in the driving view and in every scene on
 // the map. One full-screen shader in a map layer under the car (the car always stays on top).
@@ -42,13 +47,12 @@ uniform float uBeat;      // 0..1 bass, per beat
 uniform vec3 uBands;      // bass, mids, highs 0..1 (smoothed)
 uniform float uLevel;     // 0..1 how loud it plays
 uniform float uSpeed;     // m/s
-uniform float uTravel;    // metres driven (the dust's flow)
-uniform vec4 uPlanet[3];  // az, el, angular radius, kind (0 rock, 1 gas, 2 ringed, 3 ice, 4 glass rain)
+uniform vec4 uPlanet[3];  // az, el, angular radius, kind (0 rock, 1 gas, 2 ringed, 3 ice, 4 glass rain, 5 lava, 6 ocean, 7 hot Jupiter)
 uniform vec4 uPlanetB[3]; // alpha, seed, ring tilt, light angle
 uniform vec4 uComet[2];   // az, el of the head, direction az, el
 uniform vec2 uCometT[2];  // progress 0..1 (<0 off), length
-uniform vec4 uWonder[3];  // az, el, size (rad), kind (0 boomerang, 1 pulsar, 2 black hole, 3 Enceladus, 4 red giants colliding, 5 blood moon)
-uniform vec4 uWonderB[3]; // alpha, seed, angle, -
+uniform vec4 uWonder[3];  // az, el, size (rad), kind (see WONDERS in stepSpace)
+uniform vec4 uWonderB[3]; // alpha, seed, angle, age s
 uniform vec4 uGrb[2];     // az, el, age s (<0 off), intensity
 uniform vec4 uSprite[3];  // az, height (rad), age s (<0 off), intensity
 
@@ -141,6 +145,7 @@ vec3 planet(vec3 d, vec4 a, vec4 b) {
     float lit = clamp(dot(n, L), 0.0, 1.0);
     float lat = q.y;
     vec3 base;
+    vec3 emis = vec3(0.0);
     if (kind < 0.5) {        // rocky: rusty, cratered
       float m = fbm(vec3(q * 3.0, b.y * 10.0));
       base = mix(vec3(0.45, 0.22, 0.12), vec3(0.75, 0.48, 0.30), m);
@@ -151,6 +156,20 @@ vec3 planet(vec3 d, vec4 a, vec4 b) {
     } else if (kind < 3.5) { // ice giant
       float band = sin(lat * 9.0 + fbm(vec3(q * 2.0, b.y * 3.0)) * 2.0);
       base = mix(vec3(0.35, 0.62, 0.80), vec3(0.55, 0.80, 0.92), 0.5 + 0.5 * band);
+    } else if (kind > 4.5 && kind < 5.5) { // a lava world: black crust, glowing seams, hotter on the bass
+      float cr = fbm(vec3(q * 4.0, b.y * 13.0));
+      float seams = smoothstep(0.05, 0.0, abs(cr - 0.5)) + smoothstep(0.78, 0.9, fbm(vec3(q * 9.0, b.y * 3.0))) * 0.6;
+      base = mix(vec3(0.07, 0.05, 0.045), vec3(0.18, 0.12, 0.10), cr);
+      emis = vec3(1.0, 0.28, 0.06) * seams * (0.7 + 0.6 * uBeat);
+    } else if (kind > 5.5 && kind < 6.5) { // an ocean world: deep blue, white weather swirling over it
+      float sea = fbm(vec3(q * 3.0, b.y * 9.0));
+      base = mix(vec3(0.02, 0.10, 0.30), vec3(0.05, 0.25, 0.55), sea);
+      float sw = fbm(vec3(rot(q, lat * 2.0) * 4.0 + vec2(uTime * 0.02, 0.0), b.y * 4.0));
+      base = mix(base, vec3(0.95), smoothstep(0.5, 0.72, sw));
+    } else if (kind > 6.5) { // a hot Jupiter: orange storms, its night side glowing dark red
+      float band = sin(lat * 10.0 + fbm(vec3(q * 2.5, b.y * 5.0)) * 4.0);
+      base = mix(vec3(0.55, 0.25, 0.10), vec3(0.85, 0.50, 0.25), 0.5 + 0.5 * band);
+      emis = vec3(0.55, 0.06, 0.03) * (1.0 - smoothstep(0.0, 0.35, lit)) * (0.6 + 0.4 * band);
     } else {                 // the glass-rain world: deep cobalt, silicate rain blown sideways
       float swirl = fbm(vec3(q.x * 2.0 - uTime * 0.05, q.y * 5.0, b.y * 9.0));
       base = mix(vec3(0.03, 0.10, 0.42), vec3(0.10, 0.28, 0.75), swirl);
@@ -159,7 +178,7 @@ vec3 planet(vec3 d, vec4 a, vec4 b) {
       base += vec3(0.75, 0.85, 1.0) * rain * 0.6;
     }
     float rim = pow(1.0 - n.z, 3.0);
-    col = base * (0.03 + 1.05 * lit) + rim * vec3(0.35, 0.5, 0.9) * 0.35 * lit;
+    col = base * (0.03 + 1.05 * lit) + rim * vec3(0.35, 0.5, 0.9) * 0.35 * lit + emis;
     if (kind > 3.5) col += rim * vec3(0.2, 0.45, 1.0) * 0.5; // its thick blue haze
     float edge = smoothstep(1.0, 1.0 - 2.0 / (rad * uFocal), sqrt(r2));
     col *= edge;
@@ -359,56 +378,223 @@ vec3 bloodMoon(vec2 q, float seed) {
   return col;
 }
 
-// falling stars, coming at you: out of a point in the distance ahead they grow, speed up and pass
-// over and beside you, gone behind you; as fast as the car drives, as many as the music is loud
-float meteorsToward(vec2 frag, float amount, float pace) {
-  vec2 R = vec2(uCx, uYH - uRes.y * 0.05);
-  vec2 q = frag - R;
-  float N = 80.0;
-  float ang = atan(q.y, q.x);                     // screen: y down
-  float s = floor((ang + PI) / (2.0 * PI) * N);
-  float h = h11(s * 1.7 + 3.1);
-  float cycle = uTime * pace * (0.35 + 0.4 * h) + h * 9.0;
-  float pass = floor(cycle);
-  if (h11(pass * 7.13 + s * 0.37) > amount) return 0.0;
-  // its own line out of the point, somewhere in the sector, never down over the streets
-  float center = (s + 0.2 + 0.6 * h11(pass * 3.3 + s)) / N * 2.0 * PI - PI;
-  vec2 dir = vec2(cos(center), sin(center));
-  if (dir.y > 0.12) return 0.0;
-  float along = dot(q, dir) / uRes.y;
-  float side = abs(dot(q, vec2(-dir.y, dir.x)));  // px
-  float u = fract(cycle);
-  float head = 0.02 * exp(u * 4.2);               // 0.02 -> 1.3 of the screen: off it, behind you
-  float len = head * (0.3 + 0.25 * h11(s * 9.7 + pass));
-  float t = head - along;
-  if (t < 0.0 || t > len) return 0.0;
-  float w = 0.5 + 2.6 * head;                     // closer, wider
-  float tail = pow(1.0 - t / len, 1.6);
-  return tail * exp(-pow(side / w, 2.0)) * smoothstep(0.0, 0.12, u) * (0.35 + 1.1 * min(1.0, head * 1.5));
+// a supernova: a star blown apart; a blinding flash with spikes, then its shell of gas expanding,
+// torn into filaments, the debris glowing inside
+vec3 supernova(vec2 q, float seed, float age) {
+  float r = length(q);
+  float flash = exp(-age / 1.8);
+  float R = 0.2 + 0.6 * (1.0 - exp(-age / 30.0));
+  float fil = fbm(vec3(q * 7.0, seed * 5.0));
+  float shell = exp(-pow((r - R * (0.9 + 0.2 * fil)) / (0.04 + 0.05 * fil), 2.0));
+  vec3 col = mix(vec3(1.0, 0.3, 0.15), vec3(0.45, 0.75, 1.0), smoothstep(0.35, 0.75, fil)) * shell * (0.5 + 0.9 * fil);
+  col += vec3(1.0, 0.45, 0.25) * exp(-r / (R * 0.55)) * fbm(vec3(q * 4.0, seed)) * 0.3;
+  col += vec3(1.0, 0.97, 0.92) * (exp(-r * r / 0.0012) * (1.0 + 5.0 * flash) + exp(-r / 0.25) * 1.4 * flash);
+  col += vec3(1.0, 0.95, 0.9) * flash * (exp(-abs(q.x) / 0.006) * exp(-abs(q.y) / 0.6) + exp(-abs(q.y) / 0.006) * exp(-abs(q.x) / 0.6)) * 1.3;
+  return col * (1.0 + 0.4 * uBands.y);
 }
 
-// falling stars: a few now and then; at full volume a rain of them, slanting down the sky
-float meteors(vec2 frag, float amount) {
-  vec2 dir = normalize(vec2(-0.42, 1.0)); // screen: y down
-  vec2 perp = vec2(dir.y, -dir.x);
-  float lanes = 70.0;
-  float a = dot(frag, perp) / uRes.y * lanes;
-  float lane = floor(a);
-  float fx = (fract(a) - 0.5) * uRes.y / lanes; // px across the lane
-  float h = h11(lane * 1.7 + 3.1);
-  float sp = 0.35 + h11(lane * 2.3 + 1.0) * 0.55;
-  float cycle = uTime * sp + h;
-  // each pass of the lane is its own meteor: whether it falls, how long its streak is
-  float pass = floor(cycle);
-  if (h11(pass * 7.13 + lane * 0.37) > amount) return 0.0;
-  float along = dot(frag, dir) / uRes.y;
-  float head = fract(cycle) * 2.4 - 0.6;
-  float t = head - along;
-  float len = 0.05 + 0.14 * h11(lane * 9.7 + pass);
-  if (t < 0.0 || t > len) return 0.0;
-  float tail = pow(1.0 - t / len, 2.0);
-  float width = exp(-pow(fx / (0.6 + 0.9 * (1.0 - t / len)), 2.0));
-  return tail * width * (0.6 + 0.4 * h11(pass + lane));
+// a galaxy cluster: a giant elliptical in the heart of a swarm of galaxies, and the thin blue arcs
+// of galaxies far behind, bent round the cluster's mass
+vec3 cluster(vec2 q, float seed) {
+  vec3 col = vec3(1.0, 0.85, 0.65) * (exp(-length(q * vec2(1.0, 1.4)) / 0.05) * 0.9 + exp(-dot(q, q) / 0.15) * 0.07);
+  for (int i = 0; i < 22; i++) {
+    float fi = float(i);
+    vec2 c = (vec2(h11(fi * 3.1 + seed * 17.0), h11(fi * 7.7 + seed * 5.0)) - 0.5) * 1.5;
+    c *= 0.35 + 0.65 * h11(fi * 1.3 + seed);
+    float sz = 0.008 + 0.03 * pow(h11(fi * 5.3 + seed * 3.0), 3.0);
+    vec2 p = rot(q - c, h11(fi * 2.9) * PI);
+    p.y *= 1.0 + 2.0 * h11(fi * 9.1);
+    col += mix(vec3(1.0, 0.8, 0.6), vec3(0.75, 0.82, 1.0), step(0.6, h11(fi * 4.4 + seed))) * exp(-dot(p, p) / (sz * sz)) * 0.8;
+  }
+  float r = length(q), ang = atan(q.y, q.x);
+  col += vec3(0.6, 0.75, 1.0) * exp(-pow((r - 0.42) / 0.012, 2.0)) * smoothstep(0.7, 0.95, sin(ang * 3.0 + seed * 9.0)) * 0.7;
+  col += vec3(0.6, 0.75, 1.0) * exp(-pow((r - 0.6) / 0.01, 2.0)) * smoothstep(0.85, 0.98, sin(ang * 2.0 + seed * 4.0)) * 0.5;
+  return col;
+}
+
+// a star nursery: teal and gold gas lit by young stars, dark pillars of dust rising into it with
+// their tops lit, the new stars bright in it
+vec3 nursery(vec2 q, float seed) {
+  float n1 = fbm(vec3(q * 2.5, seed * 3.0)), n2 = fbm(vec3(q * 6.0 + 3.0, seed));
+  float cloud = smoothstep(0.25, 0.75, n1) * exp(-dot(q, q) * 1.4);
+  vec3 gas = mix(vec3(0.12, 0.5, 0.52), vec3(0.95, 0.62, 0.32), smoothstep(0.35, 0.75, n2)) * cloud;
+  float pill = 0.0, rim = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float x0 = (fi - 1.0) * 0.3 + 0.05 * sin(seed * 10.0 + fi);
+    float top = 0.0 + 0.3 * h11(fi * 3.3 + seed * 7.0);
+    float wy = (0.06 + 0.04 * h11(fi * 5.1 + seed)) * (1.0 + (top - q.y) * 0.7);
+    float dx = q.x - x0 - 0.04 * sin(q.y * 9.0 + fi) + (fbm(vec3(q * 9.0, fi)) - 0.5) * 0.07;
+    float body = smoothstep(wy, wy * 0.6, abs(dx)) * smoothstep(top + 0.03, top - 0.03, q.y + (fbm(vec3(q * 12.0, fi + 4.0)) - 0.5) * 0.08);
+    pill = max(pill, body);
+    rim += body * smoothstep(top - 0.1, top, q.y);
+  }
+  vec3 col = gas * (1.0 - 0.9 * pill) + vec3(1.0, 0.72, 0.45) * clamp(rim, 0.0, 1.0) * 0.5 * cloud;
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    vec2 c = (vec2(h11(fi * 6.1 + seed * 9.0), h11(fi * 2.7 + seed * 13.0)) - 0.5) * 1.1;
+    col += vec3(0.88, 0.93, 1.0) * exp(-dot(q - c, q - c) / 0.00012) * (1.2 + 0.8 * uBands.z);
+  }
+  return col * (1.0 + 0.35 * uBands.y);
+}
+
+// a wormhole: a sphere through which another sky shows, its stars and nebula wrapped round the
+// throat, a ring of light at its edge
+vec4 wormhole(vec2 q, float seed) {
+  float r = length(q);
+  vec3 col = vec3(0.0);
+  float cover = 0.0;
+  if (r < 1.0) {
+    vec2 w = rot(q / max(0.12, r) * 0.7, uTime * 0.05 + r * 2.5);
+    vec3 dd = normalize(vec3(w, 1.4));
+    vec3 other = stars(dd, 45.0, 0.3, 1.4, 1.3) + stars(dd, 120.0, 0.2, 1.0, 0.7);
+    float neb = fbm(vec3(w * 1.5, seed * 9.0));
+    other += mix(vec3(0.1, 0.3, 0.95), vec3(0.75, 0.2, 0.9), neb) * smoothstep(0.4, 0.8, neb) * 0.6;
+    col = other * smoothstep(0.0, 0.25, r);
+    cover = smoothstep(1.0, 0.94, r);
+  }
+  col += vec3(0.75, 0.85, 1.0) * exp(-pow((r - 1.0) / 0.03, 2.0)) * (0.8 + 0.6 * uBeat);
+  col += vec3(0.5, 0.6, 1.0) * exp(-max(0.0, r - 1.0) * 6.0) * 0.12;
+  return vec4(col, cover);
+}
+
+// a white dwarf in the nebula it threw off: a red and teal ring of gas with knots on its inner
+// edge, the tiny blue-white star in the middle
+vec3 dwarf(vec2 q, float seed) {
+  float r = length(q);
+  float n = fbm(vec3(q * 5.0, seed * 4.0));
+  float ring = exp(-pow((r - 0.45 - 0.05 * n) / 0.12, 2.0));
+  vec3 col = mix(vec3(0.9, 0.22, 0.14), vec3(0.25, 0.75, 0.85), smoothstep(0.5, 0.28, r)) * ring * (0.45 + 0.8 * n);
+  col += vec3(0.2, 0.55, 0.8) * exp(-r * r / 0.08) * 0.25 * n;
+  col += vec3(1.0, 0.5, 0.3) * smoothstep(0.78, 0.95, noise(vec3(q * 30.0, seed))) * ring * 0.4;
+  col += vec3(0.85, 0.92, 1.0) * (exp(-r * r / 0.0004) * 2.0 + exp(-r / 0.05) * 0.2) * (1.0 + 0.8 * uBands.z);
+  return col;
+}
+
+// the Sun: a bright disk darker at its limb, granulation and spots, the corona's streamers, red
+// prominences on the edge, its glare
+vec4 sun(vec2 q, float seed) {
+  float r = length(q);
+  float R = 0.3;
+  vec3 col = vec3(0.0);
+  float cover = 0.0;
+  if (r < R) {
+    float mu = sqrt(1.0 - r * r / (R * R));
+    float gran = 0.9 + 0.1 * noise(vec3(q * 90.0, uTime * 0.3));
+    float spots = smoothstep(0.72, 0.8, fbm(vec3(q * 9.0, seed * 3.0)));
+    col = vec3(1.0, 0.8, 0.52) * pow(mu, 0.55) * gran * (1.0 - 0.7 * spots) * 2.4;
+    cover = smoothstep(R, R * 0.97, r);
+  }
+  float ang = atan(q.y, q.x);
+  float streamers = 0.55 + 0.45 * fbm(vec3(cos(ang) * 3.0, sin(ang) * 3.0, seed + r * 2.0));
+  col += vec3(1.0, 0.78, 0.5) * exp(-max(0.0, r - R) / 0.1) * 0.6 * streamers * step(R * 0.98, r);
+  float prom = smoothstep(0.62, 0.88, fbm(vec3(cos(ang) * 6.0, sin(ang) * 6.0, uTime * 0.05 + seed * 7.0)));
+  col += vec3(1.0, 0.22, 0.1) * prom * exp(-pow((r - R * 1.06) / 0.022, 2.0)) * 1.3;
+  col += vec3(1.0, 0.82, 0.6) * exp(-r / 0.55) * 0.22 * (1.0 + 0.5 * uBeat);
+  return vec4(col, cover);
+}
+
+// a neutron star feeding on a companion: a tilted disk of hot gas swirling into it, jets out of
+// its poles flickering with the highs
+vec3 neutron(vec2 q, float seed) {
+  float r = length(q);
+  vec2 dq = rot(q, 0.4 + seed);
+  vec2 e = vec2(dq.x, dq.y / 0.28);
+  float er = length(e);
+  float disk = smoothstep(0.06, 0.1, er) * smoothstep(0.85, 0.35, er);
+  float swirl = 0.6 + 0.4 * sin(atan(e.y, e.x) * 3.0 - uTime * 4.0 + er * 20.0);
+  vec3 col = mix(vec3(1.0, 0.5, 0.22), vec3(0.7, 0.8, 1.0), smoothstep(0.5, 0.1, er)) * disk * swirl * 0.9;
+  float along = abs(dq.y), side = abs(dq.x);
+  col += vec3(0.55, 0.7, 1.0) * exp(-pow(side / (0.01 + 0.06 * along), 2.0)) * exp(-along * 1.6) * (0.5 + 0.9 * uBands.z);
+  col += vec3(0.85, 0.92, 1.0) * exp(-r * r / 0.0006) * 2.5;
+  return col;
+}
+
+// a spiral galaxy: two arms winding out of a golden bulge, blue with young stars, pink knots of
+// star birth, dark dust along their inner edges; [tilt] squashes it as seen at an angle
+vec3 spiral(vec2 q, float seed, float tilt) {
+  vec2 p = vec2(q.x, q.y / tilt);
+  float r = length(p);
+  float ang = atan(p.y, p.x);
+  float wind = ang - log(max(r, 0.02)) * 2.3 + seed * 6.0;
+  float arms = pow(0.5 + 0.5 * cos(2.0 * wind), 2.5);
+  float lanes = pow(0.5 + 0.5 * cos(2.0 * wind + 0.7), 6.0);
+  float disk = exp(-r / 0.26);
+  float knots = smoothstep(0.75, 0.95, noise(vec3(p * 25.0, seed * 7.0)));
+  float clumps = 0.75 + 0.5 * fbm(vec3(p * 8.0, seed));
+  vec3 col = vec3(0.62, 0.72, 1.0) * arms * disk * clumps * 1.2 + vec3(1.0, 0.35, 0.5) * knots * arms * disk * 1.4;
+  col *= 1.0 - 0.6 * lanes * smoothstep(0.03, 0.12, r);
+  col += vec3(1.0, 0.86, 0.6) * (exp(-r * r / 0.005) * 1.2 + exp(-r / 0.07) * 0.35);
+  col += vec3(0.75, 0.8, 1.0) * disk * 0.08;
+  return col * (1.0 + 0.3 * uBands.y);
+}
+
+// Andromeda: a great spiral seen nearly edge on, dusty rings, with M32 and M110 beside her
+vec3 andromeda(vec2 q, float seed) {
+  vec2 p = rot(q, 0.62);
+  vec3 col = spiral(p * 1.1, seed, 0.3);
+  float ringDust = smoothstep(0.6, 0.95, sin(length(vec2(p.x, p.y / 0.3)) * 26.0)) * exp(-length(vec2(p.x, p.y / 0.3)) / 0.5);
+  col *= 1.0 - 0.45 * ringDust;
+  col += vec3(1.0, 0.9, 0.75) * exp(-length((q - vec2(0.1, 0.12)) * vec2(1.0, 1.2)) / 0.016) * 0.7;
+  col += vec3(0.95, 0.9, 0.85) * exp(-length(rot(q - vec2(-0.22, -0.32), 0.3) * vec2(1.0, 1.8)) / 0.05) * 0.35;
+  return col;
+}
+
+// a magnetar: a tiny star with the strongest magnetic field there is, its field lines lighting up
+// in waves running outward on the bass, a starquake flare on a hard kick
+vec3 magnetar(vec2 q, float seed) {
+  float r = length(q);
+  vec3 col = vec3(0.8, 0.85, 1.0) * (exp(-r * r / 0.0008) * 2.2 + exp(-r / 0.06) * 0.3);
+  vec2 a = rot(q, seed * 2.0);
+  float s = a.x / max(r, 1e-4);
+  float L = r / max(0.0004, s * s);
+  float wave = fract(log(max(L, 0.001)) * 2.2 - uTime * 0.6);
+  float lines = exp(-pow((wave - 0.5) / 0.07, 2.0)) * smoothstep(1.1, 0.2, L) * smoothstep(0.02, 0.07, r);
+  col += vec3(0.62, 0.45, 1.0) * lines * (0.3 + 1.2 * uBeat);
+  col += vec3(0.9, 0.8, 1.0) * exp(-r / 0.22) * pow(uBeat, 3.0) * 0.6;
+  return col;
+}
+
+// a great nebula: pink hydrogen and teal oxygen, dark dust across it, hot young stars at its heart
+vec3 nebulaBig(vec2 q, float seed) {
+  float n = fbm(vec3(q * 2.2, seed * 5.0)), m = fbm(vec3(q * 4.5 + 7.0, seed * 2.0)), f = fbm(vec3(q * 9.0, seed));
+  float body = smoothstep(0.3, 0.75, n) * exp(-dot(q, q) * 1.2);
+  vec3 col = mix(vec3(0.95, 0.22, 0.42), vec3(0.28, 0.72, 0.78), smoothstep(0.4, 0.7, m)) * body * (0.5 + 0.9 * f);
+  col += vec3(1.0, 0.6, 0.5) * pow(body, 3.0) * 0.4;
+  col *= 1.0 - 0.7 * smoothstep(0.55, 0.75, fbm(vec3(q * 3.5 + 2.0, seed * 8.0)));
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    vec2 c = vec2(h11(fi * 1.7 + seed) - 0.5, h11(fi * 4.3 + seed) - 0.5) * 0.12;
+    col += vec3(0.85, 0.9, 1.0) * exp(-dot(q - c, q - c) / 0.00012) * 1.5;
+  }
+  return col * (1.0 + 0.45 * uBands.y + 0.2 * uBeat);
+}
+
+// a field of asteroids: lumpy cratered rocks, lit from one side, tumbling slowly as they drift by
+vec4 asteroids(vec2 q, float seed, float light) {
+  vec3 col = vec3(0.0);
+  float cover = 0.0;
+  vec3 Ld = normalize(vec3(cos(light), sin(light) * 0.5, 0.6));
+  for (int i = 0; i < 7; i++) {
+    float fi = float(i);
+    vec2 c = (vec2(h11(fi * 3.7 + seed * 11.0), h11(fi * 8.3 + seed * 3.0)) - 0.5) * 1.6;
+    c = mod(c + vec2(0.035, -0.012) * uTime * (0.4 + h11(fi + seed)) + 0.8, 1.6) - 0.8;
+    float R = 0.03 + 0.1 * pow(h11(fi * 5.9 + seed), 2.0);
+    vec2 p = rot(q - c, uTime * (0.08 + 0.3 * h11(fi * 2.2))) / R;
+    if (dot(p, p) > 1.8) continue;
+    float ang = atan(p.y, p.x);
+    float lump = 1.0 + 0.36 * (noise(vec3(cos(ang) * 1.5, sin(ang) * 1.5, fi * 7.0 + seed)) - 0.5);
+    float rr = length(p) / lump;
+    if (rr < 1.0) {
+      float cr = noise(vec3(p * 4.0, fi * 3.0 + seed));
+      vec3 n = normalize(vec3(p / lump, sqrt(max(0.0, 1.0 - rr * rr))) + (vec3(cr) - 0.5) * 0.6);
+      float lit = clamp(dot(n, Ld), 0.0, 1.0);
+      vec3 rock = mix(vec3(0.3, 0.28, 0.26), vec3(0.55, 0.48, 0.42), cr);
+      col = rock * (0.02 + 1.1 * lit);
+      cover = smoothstep(1.0, 0.9, rr);
+    }
+  }
+  return vec4(col, cover);
 }
 
 void main() {
@@ -493,7 +679,28 @@ void main() {
     vec3 c = dirOf(w.x, w.y);
     if (dot(d, c) < cos(w.z * 2.4)) continue;
     vec2 q = rot(local(d, c), uWonderB[i].z) / w.z;
+    float seed = uWonderB[i].y;
     vec3 wc;
+    float k = w.w;
+    if (k > 5.5) {
+      vec4 cv = vec4(0.0);
+      if (k < 6.5) wc = supernova(q, seed, uWonderB[i].w);
+      else if (k < 7.5) wc = cluster(q, seed);
+      else if (k < 8.5) wc = nursery(q, seed);
+      else if (k < 9.5) { cv = wormhole(q * 2.2, seed); wc = cv.rgb; }
+      else if (k < 10.5) wc = dwarf(q, seed);
+      else if (k < 11.5) { cv = sun(q, seed); wc = cv.rgb; }
+      else if (k < 12.5) wc = neutron(q, seed);
+      else if (k < 13.5) wc = spiral(q, seed, 0.55 + 0.4 * h11(seed * 13.0));
+      else if (k < 14.5) wc = andromeda(q, seed);
+      else if (k < 15.5) wc = magnetar(q, seed);
+      else if (k < 16.5) wc = nebulaBig(q, seed);
+      else { cv = asteroids(q, seed, uWonderB[i].z * 3.0); wc = cv.rgb; }
+      // what is solid hides the stars behind it
+      col *= 1.0 - cv.a * a;
+      col += wc * a;
+      continue;
+    }
     if (w.w < 0.5) wc = boomerang(q, uWonderB[i].y);
     else if (w.w < 1.5) wc = pulsar(q, uWonderB[i].y);
     else if (w.w > 4.5) {
@@ -511,30 +718,9 @@ void main() {
 
   for (int i = 0; i < 3; i++) col += sprite(az, el, uSprite[i]);
 
-  // space dust streaming past from the point ahead, with the speed
-  vec2 vp = vec2(uCx, uYH);
-  vec2 q = vec2(x, y) - vp;
-  float ang = atan(q.y, q.x);
-  float sector = floor((ang + PI) / (2.0 * PI) * 140.0);
-  float seed = h11(sector * 1.37);
-  float r = length(q) / uRes.y;
-  float flow = fract(seed * 7.0 + uTravel * 0.0035 * (0.6 + seed));
-  float rp = flow * flow * 1.3;
-  float center = (sector + 0.5) / 140.0 * 2.0 * PI - PI;
-  float aw = abs(mod(ang - center + PI, 2.0 * PI) - PI) * length(q);
-  float streak = smoothstep(0.012 + rp * 0.05, 0.0, abs(r - rp)) * smoothstep(1.6 * px, 0.0, aw) * step(0.5, h11(sector * 3.1));
-  col += vec3(0.8, 0.88, 1.0) * streak * clamp(uSpeed / 25.0, 0.0, 1.0) * 0.3 * smoothstep(0.0, 0.15, rp);
-
   float a = mask * uActive;
-  vec3 sky = min(col, vec3(1.5)) * a;
-
-  // falling stars coming at you pass over the edge of the sky too: drawn without the horizon's mask
-  // (they never go down over the streets); as many as it is loud, as fast as you drive
-  float pace = 0.12 + 1.1 * clamp(uSpeed / 30.0, 0.0, 1.5);
-  float amount = 0.03 + smoothstep(0.6, 1.0, uLevel) * 0.55;
-  float m = meteorsToward(vec2(x, y), amount, pace) * uActive;
-  sky += vec3(1.0, 0.84, 0.8) * m;
-  a = max(a, min(1.0, m));
+  // a soft shoulder instead of a hard clip: a bright core stays round, a faint star stays faint
+  vec3 sky = (vec3(1.0) - exp(-col * 1.25)) * a;
   gl_FragColor = vec4(sky, a);
 }`;
 
@@ -566,6 +752,32 @@ const wonders: Wonder[] = [];
 const grbs: Grb[] = [];
 const sprites: Sprite[] = [];
 (window as any).__space = { space, planets, comets, wonders, grbs, sprites }; // DevTools
+/**
+ * The wonders by kind (the shader's numbers): how big (rad), how high over the horizon, how often
+ * compared with the others, and whether it stands upright (no random turn).
+ */
+const WONDERS: { name: string; size: [number, number]; el: [number, number]; weight: number; upright?: boolean }[] = [
+  { name: 'boomerang nebula', size: [0.06, 0.09], el: [0.07, 0.2], weight: 1 },
+  { name: 'pulsar', size: [0.05, 0.08], el: [0.07, 0.2], weight: 1 },
+  { name: 'black hole', size: [0.05, 0.08], el: [0.07, 0.2], weight: 1.2 },
+  { name: 'Enceladus', size: [0.035, 0.05], el: [0.07, 0.2], weight: 0.7, upright: true },
+  { name: 'red giants colliding', size: [0.07, 0.1], el: [0.07, 0.2], weight: 0.8 },
+  { name: 'blood moon', size: [0.07, 0.1], el: [0.06, 0.16], weight: 0.6 },
+  { name: 'supernova', size: [0.05, 0.08], el: [0.08, 0.22], weight: 1 },
+  { name: 'galaxy cluster', size: [0.08, 0.12], el: [0.1, 0.25], weight: 0.9 },
+  { name: 'star nursery', size: [0.1, 0.14], el: [0.08, 0.2], weight: 1, upright: true },
+  { name: 'wormhole', size: [0.05, 0.07], el: [0.07, 0.2], weight: 0.8 },
+  { name: 'white dwarf', size: [0.05, 0.07], el: [0.08, 0.22], weight: 0.9 },
+  { name: 'the Sun', size: [0.12, 0.15], el: [0.035, 0.08], weight: 0.45, upright: true },
+  { name: 'neutron star', size: [0.05, 0.07], el: [0.08, 0.22], weight: 0.9 },
+  { name: 'spiral galaxy', size: [0.07, 0.1], el: [0.1, 0.25], weight: 1.2 },
+  { name: 'Andromeda', size: [0.13, 0.17], el: [0.1, 0.22], weight: 0.8 },
+  { name: 'magnetar', size: [0.05, 0.07], el: [0.08, 0.22], weight: 0.9 },
+  { name: 'great nebula', size: [0.1, 0.14], el: [0.08, 0.22], weight: 1.1 },
+  { name: 'asteroid field', size: [0.13, 0.18], el: [0.06, 0.18], weight: 0.8, upright: true },
+];
+/** How often each kind was shown this drive: the ones seen least come first. */
+const seen = new Map<number, number>();
 let lastBeat = 0;
 let nextPlanetM = 400;
 let nextWonderM = 0;
@@ -594,7 +806,7 @@ export function stepSpace(now: number, driven: number): void {
   if (space.active < 0.3) {
     nextPlanetM = space.travel + 30;
     nextWonderM = space.travel + 250;
-    nextWonderAt = t + rnd(12, 25);
+    nextWonderAt = t + rnd(6, 14);
     return;
   }
   // a planet just after space opens, then every 0.5-1.4 km, up to three in the sky at once
@@ -605,7 +817,7 @@ export function stepSpace(now: number, driven: number): void {
       planets.push({
         az, el: rnd(0.05, 0.21),
         rad: 0.01 + Math.random() * Math.random() * 0.045,
-        kind: Math.floor(Math.random() * 5),
+        kind: Math.floor(Math.random() * 8),
         seed: Math.random(), tilt: rnd(0.18, 0.43), light: Math.random() * Math.PI * 2,
         born: t, life: rnd(70, 150),
         drift: side * rnd(0.00018, 0.0005),
@@ -622,18 +834,30 @@ export function stepSpace(now: number, driven: number): void {
       nextPlanetM = Math.min(nextPlanetM, space.travel + rnd(150, 400));
     }
   }
-  // a wonder every 0.7-1.6 km or 40-90 s, whichever comes first; two at most
-  if ((space.travel > nextWonderM || t > nextWonderAt) && wonders.length < 2) {
-    nextWonderM = space.travel + rnd(700, 1600);
-    nextWonderAt = t + rnd(40, 90);
+  // a wonder every 0.5-1.2 km or 25-60 s, whichever comes first; three at most, never two alike,
+  // the ones seen least lately first
+  if ((space.travel > nextWonderM || t > nextWonderAt) && wonders.length < 3) {
+    nextWonderM = space.travel + rnd(500, 1200);
+    nextWonderAt = t + rnd(25, 60);
     const have = new Set(wonders.map((w) => w.kind));
-    const kinds = [0, 1, 2, 3, 4, 5].filter((k) => !have.has(k));
-    const kind = kinds[Math.floor(Math.random() * kinds.length)];
-    const { az, side } = ahead(0.08, 0.3);
-    const size = [rnd(0.06, 0.09), rnd(0.05, 0.08), rnd(0.05, 0.08), rnd(0.035, 0.05), rnd(0.07, 0.1), rnd(0.07, 0.1)][kind];
+    const kinds = WONDERS.map((w, k) => k).filter((k) => !have.has(k));
+    let total = 0;
+    const weight = (k: number) => WONDERS[k].weight / (1 + (seen.get(k) ?? 0));
+    for (const k of kinds) total += weight(k);
+    let pick = Math.random() * total;
+    let kind = kinds[kinds.length - 1];
+    for (const k of kinds) { pick -= weight(k); if (pick <= 0) { kind = k; break; } }
+    seen.set(kind, (seen.get(kind) ?? 0) + 1);
+    const wd = WONDERS[kind];
+    // away from the others: a wonder never sits on another
+    let az = 0, side = 1;
+    for (let tries = 0; tries < 6; tries++) {
+      ({ az, side } = ahead(0.08, 0.34));
+      if (wonders.every((w) => Math.abs(w.az - az) > (w.size + wd.size[1]) * 2.2)) break;
+    }
     wonders.push({
-      az, el: rnd(0.07, 0.2), size, kind, seed: Math.random(),
-      angle: kind === 3 ? 0 : rnd(-0.6, 0.6), born: t, life: rnd(60, 120), drift: side * rnd(0.00015, 0.0004),
+      az, el: rnd(wd.el[0], wd.el[1]), size: rnd(wd.size[0], wd.size[1]), kind, seed: Math.random(),
+      angle: wd.upright ? 0 : rnd(-0.6, 0.6), born: t, life: rnd(60, 120), drift: side * rnd(0.00015, 0.0004),
     });
   }
   for (let i = wonders.length - 1; i >= 0; i--) {
@@ -676,7 +900,7 @@ export function stepSpace(now: number, driven: number): void {
 let prog: WebGLProgram | null = null;
 let buf: WebGLBuffer | null = null;
 const loc: Record<string, WebGLUniformLocation | null> = {};
-const UNIFORMS = ['uRes', 'uFocal', 'uYH', 'uCx', 'uBearing', 'uTime', 'uActive', 'uBeat', 'uBands', 'uLevel', 'uSpeed', 'uTravel',
+const UNIFORMS = ['uRes', 'uFocal', 'uYH', 'uCx', 'uBearing', 'uTime', 'uActive', 'uBeat', 'uBands', 'uLevel', 'uSpeed',
   'uPlanet', 'uPlanetB', 'uComet', 'uCometT', 'uWonder', 'uWonderB', 'uGrb', 'uSprite'];
 
 export const spaceLayer: maplibregl.CustomLayerInterface = {
@@ -721,7 +945,6 @@ export const spaceLayer: maplibregl.CustomLayerInterface = {
     gl.uniform3f(loc.uBands, space.bands[0], space.bands[1], space.bands[2]);
     gl.uniform1f(loc.uLevel, space.level);
     gl.uniform1f(loc.uSpeed, space.speed);
-    gl.uniform1f(loc.uTravel, space.travel % 100000);
     const pa = new Float32Array(12), pb = new Float32Array(12);
     planets.forEach((p, i) => {
       const age = t - p.born;
@@ -736,7 +959,7 @@ export const spaceLayer: maplibregl.CustomLayerInterface = {
       const age = t - w.born;
       const alpha = Math.min(1, age / 6) * Math.min(1, (w.life - age) / 8);
       wa.set([w.az, w.el, w.size, w.kind], i * 4);
-      wb.set([Math.max(0, alpha), w.seed, w.angle, 0], i * 4);
+      wb.set([Math.max(0, alpha), w.seed, w.angle, age], i * 4);
     });
     gl.uniform4fv(loc.uWonder, wa);
     gl.uniform4fv(loc.uWonderB, wb);

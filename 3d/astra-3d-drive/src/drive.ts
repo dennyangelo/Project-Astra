@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { AstraCarLayer } from './carLayer';
 import { LngLat, RouteLine, angleDiff, bearingDeg, centroid, decodePolyline, distanceM, insidePolygon, offset, roundCorners } from './geo';
 import { space, spaceLayer, stepSpace } from './space';
+import { particleLayer, ringLayer, scene, stepBeatRings, stepParticles } from './sceneLayers';
+import { smoothLine, smoothTile, tileOfUrl, XY } from './smooth';
 import { emergencyGuide, houseNumberPlate, reportMarker, setTrafficLight, trafficLight, updateEmergencyGuide } from './scenery';
 
 // ---------------------------------------------------------------------------------------------
@@ -168,7 +170,7 @@ function restyle(style: StyleSpecification): StyleSpecification {
     }
   }
   // a low warm light from the side: walls and roofs part in shade, the city stands up in 3D
-  style.light = { anchor: 'viewport', position: [1.4, 210, 55], color: '#ffd8d0', intensity: 0.55 };
+  style.light = { ...LIGHT_BASE };
   return style;
 }
 
@@ -259,6 +261,86 @@ function pulseNeon(now: number, dt: number): void {
   neonShown = target;
   neonAt = now;
   map.setPaintProperty('astra-neon', 'line-opacity', target * 0.55);
+}
+
+/**
+ * Ad Astra: the city lights up with the music. The map's light (one uniform for every building, no
+ * tile is touched) swells red on each kick and dies away; the mids warm it a little.
+ */
+const LIGHT_BASE = { anchor: 'viewport' as const, position: [1.4, 210, 55] as [number, number, number], color: '#ffd8d0', intensity: 0.55 };
+let lightEnv = 0, lightShown = 0, lightAt = 0;
+function pulseBuildings(now: number, dt: number): void {
+  const k = space.active;
+  lightEnv = Math.max(space.beat * k, lightEnv * Math.exp(-dt / 0.3));
+  const target = Math.min(1, lightEnv * (0.6 + 0.4 * space.level) + space.bands[1] * 0.12 * k);
+  if (Math.abs(target - lightShown) < 0.02 || now - lightAt < 40) return;
+  lightShown = target < 0.01 ? 0 : target; lightAt = now;
+  // the time of day's own light (updateAmbient), warmed towards Astra red and a little stronger
+  const base = AMBIENT_LOOK[ambient ?? 'night'].light;
+  const hex = String(base.color);
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const red = [0xff, 0x30, 0x20];
+  const t = lightShown * 0.75;
+  const color = `rgb(${c.map((v, i) => Math.round(v + (red[i] - v) * t)).join(',')})`;
+  try { map.setLight({ ...base, color, intensity: base.intensity + 0.22 * lightShown }); } catch { /* style not ready */ }
+}
+
+/**
+ * Solid buildings, except one standing between the camera and the car: then they go see-through
+ * (0.35) until the car is in the open again. MapLibre has one opacity for the whole layer, so the
+ * question is asked of the buildings drawn over the car, five times a second: does one of them
+ * stand on the ground between the camera and the car?
+ */
+let xrayK = 0, xrayWant = 0, xrayAt = 0, xrayShown = 1;
+function updateXray(now: number, dt: number): void {
+  if (!car.pos || !map.getLayer('astra-buildings')) return;
+  if (now - xrayAt > 200) {
+    xrayAt = now;
+    try { xrayWant = view !== 'destination' && !car.studioMode && buildingBeforeCar() ? 1 : 0; } catch { xrayWant = 0; }
+  }
+  xrayK += (xrayWant - xrayK) * (1 - Math.exp(-dt / 0.18));
+  const op = Math.round((1 - 0.65 * xrayK) * 20) / 20;
+  if (op === xrayShown) return;
+  xrayShown = op;
+  map.setPaintProperty('astra-buildings', 'fill-extrusion-opacity', ['interpolate', ['linear'], ['zoom'], 14.8, 0, 15.8, op]);
+}
+
+/** Where the camera stands, on the ground. */
+function cameraGround(): LngLat {
+  const c = map.getContainer();
+  const fov = (map as any).getVerticalFieldOfView?.() ?? 36.87;
+  const D = c.clientHeight / 2 / Math.tan((fov * Math.PI) / 360);
+  const centre = map.getCenter().toArray() as LngLat;
+  const m = mpp(map.getZoom()) * Math.cos((centre[1] * Math.PI) / 180) / Math.cos((LAT0 * Math.PI) / 180);
+  return offset(centre, map.getBearing() + 180, D * m * Math.sin((map.getPitch() * Math.PI) / 180));
+}
+
+/**
+ * Does a building stand in the line of sight from the camera to the car: on the ground under that
+ * line (the camera's own spot too: on a turn the camera swings over a block and is inside one) and
+ * taller than the line is there?
+ */
+function buildingBeforeCar(): boolean {
+  if (!car.pos) return false;
+  const feats = map.queryRenderedFeatures({ layers: ['astra-buildings'] } as any);
+  if (!feats.length) return false;
+  const eye = cameraGround();
+  const c = map.getContainer();
+  const fov = (map as any).getVerticalFieldOfView?.() ?? 36.87;
+  const D = c.clientHeight / 2 / Math.tan((fov * Math.PI) / 360);
+  const centre = map.getCenter().toArray() as LngLat;
+  const m = mpp(map.getZoom()) * Math.cos((centre[1] * Math.PI) / 180) / Math.cos((LAT0 * Math.PI) / 180);
+  const eyeH = D * m * Math.cos((map.getPitch() * Math.PI) / 180);
+  for (let k = 0; k < 10; k++) {
+    const t = k / 10;
+    const p: LngLat = [eye[0] + (car.pos[0] - eye[0]) * t, eye[1] + (car.pos[1] - eye[1]) * t];
+    const lineH = eyeH * (1 - t) + 1.5 * t;
+    for (const f of feats) {
+      const h = Number(f.properties?.render_height ?? 8);
+      if (h > lineH - 1 && insidePolygon(p, f.geometry)) return true;
+    }
+  }
+  return false;
 }
 
 /** Where the car was last: the latitude the map's metres are worked out for. */
@@ -356,10 +438,11 @@ function addOwnLayers(): void {
     paint: {
       'fill-extrusion-color': buildingPaint(),
       // every building at its own (real-ish) height at every zoom: a house does not grow or sink
-      // when the camera moves. Far out the blocks fade in and out instead of popping.
+      // when the camera moves. Far out the blocks fade in and out instead of popping; close in
+      // they are solid (nothing shows through a wall: the car is drawn over them, see carLayer)
       'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
       'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-      'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14.8, 0, 15.8, 0.94],
+      'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14.8, 0, 15.8, 1],
       'fill-extrusion-vertical-gradient': true,
     },
   }, beforeLabels);
@@ -393,8 +476,10 @@ function addOwnLayers(): void {
 
   // the veil: fades the map to black around the car (the car layer draws over it) for a scene
   map.addLayer({ id: 'veil', type: 'background', paint: { 'background-color': '#000000', 'background-opacity': 0 } });
-  // the distance fog in the map, under the car: it never covers the car or a scene
-  map.addLayer(fogLayer);
+  // the distance fog, by real distance (rings around the camera against the buildings' depth), and
+  // the beat's light rings; then the falling stars and the dust, in the scene; all under the car
+  map.addLayer(ringLayer);
+  map.addLayer(particleLayer);
   // space goes under the streets and buildings: the first layer after the map's background
   const firstOver = map.getStyle().layers.find((l) => l.type !== 'background')?.id;
   map.addLayer(spaceLayer, firstOver);
@@ -402,6 +487,34 @@ function addOwnLayers(): void {
 }
 
 function emptyFc(): GeoJSON.FeatureCollection { return { type: 'FeatureCollection', features: [] }; }
+
+/**
+ * Every vector tile through smoothTile: the streets get round corners (smooth.ts). The tile is
+ * fetched as before (so Astra's tile cache still serves it); anything that goes wrong in the
+ * smoothing leaves the tile as it came.
+ */
+let smoothRegistered = false;
+function smoothTiles(): void {
+  if (smoothRegistered) return;
+  smoothRegistered = true;
+  maplibregl.addProtocol('astrasmooth', async (params: any, abort: AbortController) => {
+    const url = String(params.url).slice('astrasmooth://'.length);
+    const res = await fetch(url, { signal: abort.signal });
+    if (!res.ok) throw new Error(`tile ${res.status}`);
+    const data = await res.arrayBuffer();
+    const t = tileOfUrl(url);
+    return { data: t ? smoothTile(data, t.z, t.lat) : data };
+  });
+}
+
+/** The route as a car drives it: every corner a smooth curve (the streets are smoothed alike). */
+function smoothRoute(line: LngLat[]): LngLat[] {
+  if (line.length < 3) return line;
+  const o = line[0];
+  const kx = 111320 * Math.cos((o[1] * Math.PI) / 180), ky = 110540;
+  const xy: XY[] = line.map((p) => [(p[0] - o[0]) * kx, (p[1] - o[1]) * ky]);
+  return smoothLine(xy, 4.5, 1, 0.08).map((q) => [o[0] + q[0] / kx, o[1] + q[1] / ky] as LngLat);
+}
 
 async function startMap(): Promise<void> {
   let style: StyleSpecification;
@@ -416,6 +529,7 @@ async function startMap(): Promise<void> {
     style = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#000' } }] };
   }
   polyfillWorker();
+  smoothTiles();
   // start where the car was last seen: the first tiles asked are the ones it needs (from disk),
   // not a city it is not in and then a jump
   const last = lastSeen();
@@ -427,6 +541,12 @@ async function startMap(): Promise<void> {
     pitch: prefs.pitch,
     bearing: last ? last[2] : 0,
     maxTileCacheSize: 600,
+    // the cache's size is the tiles in view times this: a flight over the country and back must
+    // not push out the tiles around the car (they came back after seconds of black)
+    maxTileCacheZoomLevels: 12,
+    // the vector tiles come through smoothTiles(): their streets with round corners
+    transformRequest: (url: string, type?: string) => (type === 'Tile' && /^https?:/.test(url) && tileOfUrl(url) && !/\.(png|jpe?g|webp)(\?|$)/.test(url)
+      ? { url: 'astrasmooth://' + url } : { url }),
     refreshExpiredTiles: false,
     pixelRatio: pixelRatio(),
     canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' },
@@ -606,6 +726,12 @@ function frame(now: number): void {
   fadeTurnArrow(dt);
   stepGlance(now, dt);
   updateSpace(now, dt);
+  scene.car = car.pos; scene.heading = car.heading; scene.speed = car.speed;
+  stepParticles(now);
+  stepBeatRings(now);
+  stepDrop(now, dt);
+  pulseBuildings(now, dt);
+  updateXray(now, dt);
   map.triggerRepaint();
   requestAnimationFrame(frame);
 }
@@ -627,35 +753,70 @@ function setZoomBias(b: number): void {
   try { localStorage.setItem('astra.zoomBias', zoomBias.toFixed(2)); } catch { /* private mode */ }
 }
 
-/** The zoom the speed asks for, before the driver's own. */
+/** The zoom the speed asks for, before the driver's own: a little further out the faster, not much. */
 function baseZoomTarget(): number {
   const v = car.speed;
-  return stopped ? prefs.zoomSlow + 0.5 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast);
+  return stopped ? prefs.zoomSlow + 0.3 : prefs.zoomSlow - Math.min(1, v / 30) * (prefs.zoomSlow - prefs.zoomFast) * 0.55;
 }
 
-/** The camera's lean with the car's acceleration, in zoom levels (see followCamera). */
-let accelZoom = 0;
+/**
+ * The camera's lean with the car's acceleration, in zoom levels: speeding up it falls back,
+ * braking it closes in. A damped spring on an acceleration smoothed over half a second (the GPS
+ * speed comes in steps, its rate jumps): never a jolt, never a bounce.
+ */
+let accelZoom = 0, accelZoomV = 0, accelSeen = 0;
+/** Ad Astra: on a drop in the music a small zoom in, let go very slowly; now and then on a kick. */
+let dropZoom = 0, dropEnv = 0, dropAt = 0, levelSlow = 0, lastKick = 0;
+
+function stepDrop(now: number, dt: number): void {
+  levelSlow += (space.level - levelSlow) * (1 - Math.exp(-dt / 6));
+  const kick = space.beat > 0.8 && lastKick <= 0.8;
+  lastKick = space.beat;
+  if (kick && space.active > 0.6 && view === 'follow' && now - dropAt > 9000) {
+    // a drop: loud and a lot louder than the last seconds; otherwise rarely, just a kick
+    const drop = space.level > 0.5 && space.level - levelSlow > 0.12;
+    if (drop || (now - dropAt > 20000 && Math.random() < 0.03)) { dropAt = now; dropEnv = drop ? 1 : 0.55; }
+  }
+  dropEnv *= Math.exp(-dt / 2.8);
+  const target = dropEnv * 0.2 * space.active;
+  dropZoom += (target - dropZoom) * (1 - Math.exp(-dt / (target > dropZoom ? 0.25 : 1.1)));
+}
+
+/**
+ * The tilt for the speed's zoom [z] (without the driver's own): at rest the lowest; further out it
+ * tilts further instead of climbing, so the camera stays at about the same height behind the car.
+ */
+function tiltFor(z: number): number {
+  const restPitch = prefs.pitch - 4;
+  const dz = prefs.zoomSlow + 0.3 - z;
+  const level = (Math.acos(Math.max(0.05, Math.min(1, Math.cos((restPitch * Math.PI) / 180) * 2 ** -dz))) * 180) / Math.PI;
+  return Math.max(restPitch, Math.min(restPitch + 6 + 4 * space.active, level));
+}
 
 function followCamera(dt: number): void {
   if (!car.pos || pinching) return;
   const v = car.speed;
   const mini = frameKind === 'minimap';
+  accelSeen += (Math.max(-4, Math.min(4, car.accel)) - accelSeen) * (1 - Math.exp(-dt / 0.5));
+  const acc = Math.abs(accelSeen) < 0.25 ? 0 : accelSeen - Math.sign(accelSeen) * 0.25;
+  const lurch = mini ? 0 : Math.max(-0.28, Math.min(0.28, -acc * 0.08));
+  const w = 2.6;
+  accelZoomV += (w * w * (lurch - accelZoom) - 2 * w * accelZoomV) * dt;
+  accelZoom += accelZoomV * dt;
   // the circle looks down from higher up, like a game's minimap: the car in the middle, the
   // streets around it; same smoothing, so going from one to the other is a camera move
-  // speeding up the camera falls back a little, braking it closes in: the car's weight in the picture
-  const lurch = Math.max(-0.22, Math.min(0.22, -car.accel * 0.05));
-  accelZoom += (lurch - accelZoom) * (1 - Math.exp(-dt / 0.7));
   const zoomTarget = mini ? 18.3 - Math.min(1, v / 30) * 0.6 : baseZoomTarget() + zoomBias;
-  // further out, the camera looks more straight down (like any map): over the town, not across it
+  camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 1.1));
+  // further out by hand, the camera looks more straight down (like any map): over the town
   const outK = mini ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
-  // the circle tilts as far as the full map: the car low in it, the road ahead filling it
-  // with Ad Astra open the camera looks up a little more: a band more of space over the streets
-  const pitchTarget = mini ? prefs.pitch - 4 : (stopped ? prefs.pitch - 6 : prefs.pitch + 4 * space.active) * (1 - outK) + 30 * outK;
+  // The tilt: standing still the camera is at its lowest tilt. Further out for speed or leaning
+  // back as the car pulls away, it tilts further instead of climbing: it goes back behind the
+  // car at about the same height, never up over the town. Ad Astra lets it look up a little more.
+  const pitchTarget = mini ? prefs.pitch - 4 : tiltFor(camZoom - zoomBias + accelZoom) * (1 - outK) + 30 * outK;
   // during a glance the car comes up towards the middle, so its side is in full view
   const glancing = glanceTarget !== 0 || Math.abs(glanceYaw) > 2;
   padFrac += ((mini ? 0.34 : glancing ? 0.3 : 0.5) - padFrac) * (1 - Math.exp(-dt / 0.8));
-  camZoom += (zoomTarget - camZoom) * (1 - Math.exp(-dt / 0.9));
-  camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.9));
+  camPitch += (pitchTarget - camPitch) * (1 - Math.exp(-dt / 0.45));
   // a glance (an open door or belt while driving) turns the camera a little towards that side
   glanceYaw += (glanceTarget - glanceYaw) * (1 - Math.exp(-dt / 0.9));
   camBearing = (camBearing + angleDiff(camBearing, car.heading + glanceYaw) * (1 - Math.exp(-dt / 0.55)) + 360) % 360;
@@ -666,7 +827,7 @@ function followCamera(dt: number): void {
   const center = offset(car.pos, camBearing, camOffsetM);
   const h = map.getContainer().clientHeight;
   // the car in the lower third, the road ahead filling the screen
-  map.jumpTo({ center, zoom: camZoom + (mini ? 0 : accelZoom), bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } });
+  map.jumpTo({ center, zoom: camZoom + (mini ? 0 : accelZoom + dropZoom), bearing: camBearing, pitch: camPitch, padding: { top: Math.round(h * padFrac), bottom: 0, left: 0, right: 0 } });
 }
 
 function setView(next: View): void {
@@ -677,11 +838,40 @@ function setView(next: View): void {
   if (next === 'follow' && car.pos) {
     // glide back behind the car, then the follow loop takes over
     flying = true;
-    void easeCam({
-      center: offset(car.pos, car.heading, 6), zoom: prefs.zoomSlow + zoomBias, bearing: car.heading, pitch: prefs.pitch,
-      duration: prefs.transitionMs,
-    }).then(() => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
+    void backToCar().then(() => { flying = false; camBearing = map.getBearing(); camZoom = map.getZoom(); camPitch = map.getPitch(); });
   }
+}
+
+/**
+ * Back behind the car. From far away (a destination's preview, a look around the map) it goes the
+ * way it came: up, across at a height where the few coarse tiles are already there, down onto the
+ * car once its tiles are in. A straight glide close to the ground crossed kilometres of streets
+ * that were never loaded: seconds of black. Close by it simply glides.
+ */
+async function backToCar(): Promise<void> {
+  if (!car.pos) return;
+  const from = map.getCenter().toArray() as LngLat;
+  const d = distanceM(from, car.pos);
+  prefetchAround(car.pos, 1);
+  if (d > 350) {
+    const fit = map.cameraForBounds([from, car.pos] as any, { padding: 90 })?.zoom ?? 13;
+    const high = Math.max(9, Math.min(14.5, fit - 0.2));
+    map.setLayoutProperty('astra-buildings', 'visibility', 'none');
+    try {
+      await flyTo({ center: from, zoom: high, pitch: 0, bearing: map.getBearing(), duration: 520 + Math.min(400, d / 60) });
+      await easeCam({ center: car.pos, zoom: high, pitch: 0, bearing: 0, duration: Math.min(1300, 600 + d / 40) });
+      // down to where the car's own tiles are drawn (they are the same at any closer zoom)
+      await flyTo({ center: car.pos, zoom: Math.max(high, 15.2), pitch: 20, bearing: car.heading, duration: 600 });
+      await tilesReady(1500);
+    } finally {
+      map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
+    }
+  }
+  if (!car.pos) return;
+  await easeCam({
+    center: offset(car.pos, car.heading, 6), zoom: prefs.zoomSlow + 0.3 + zoomBias, bearing: car.heading, pitch: prefs.pitch - 4,
+    duration: d > 350 ? 1100 : prefs.transitionMs,
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -695,72 +885,22 @@ function setView(next: View): void {
  * never fully dark (at most 80 %): only the far distance, measured along the view every frame. In a scene it fades away (1/2 s): the
  * scene's camera looks anywhere, the fog would cut its picture in half.
  */
-const fog = { yFar: 0, yNear: 0, ok: false, rgb: [0, 0, 0] as number[], k: 1 };
-const FOG_VS = `attribute vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
-const FOG_FS = `precision mediump float;
-uniform vec2 uY; uniform float uH; uniform vec3 uColor; uniform float uK; uniform float uYH; uniform float uSky;
-void main() {
-  float y = uH - gl_FragCoord.y; // pixels from the top
-  float t = clamp((y - uY.x) / max(1.0, uY.y - uY.x), 0.0, 1.0);
-  float a = (1.0 - smoothstep(0.0, 1.0, t)) * uK;
-  // with Ad Astra open the fog stays on the streets: the sky above the horizon is space's
-  a *= mix(1.0, smoothstep(uYH - 2.0, uYH + 30.0, y), uSky);
-  gl_FragColor = vec4(uColor * a, a);
-}`;
-let fogProg: WebGLProgram | null = null;
-let fogBuf: WebGLBuffer | null = null;
-const fogLayer: maplibregl.CustomLayerInterface = {
-  id: 'astra-fog', type: 'custom', renderingMode: '2d',
-  onAdd(_m, gl) {
-    const sh = (type: number, src: string) => { const x = gl.createShader(type)!; gl.shaderSource(x, src); gl.compileShader(x); return x; };
-    const p = gl.createProgram()!;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, FOG_VS));
-    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FOG_FS));
-    gl.linkProgram(p);
-    fogProg = p;
-    fogBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, fogBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  },
-  render(gl) {
-    if (!fogProg || !fog.ok || fog.k < 0.003) return;
-    const ratio = gl.drawingBufferHeight / Math.max(1, map.getContainer().clientHeight);
-    gl.useProgram(fogProg);
-    gl.bindBuffer(gl.ARRAY_BUFFER, fogBuf);
-    const loc = gl.getAttribLocation(fogProg, 'aPos');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform2f(gl.getUniformLocation(fogProg, 'uY'), fog.yFar * ratio, fog.yNear * ratio);
-    gl.uniform1f(gl.getUniformLocation(fogProg, 'uH'), gl.drawingBufferHeight);
-    gl.uniform3f(gl.getUniformLocation(fogProg, 'uColor'), fog.rgb[0] / 255, fog.rgb[1] / 255, fog.rgb[2] / 255);
-    // lighter still with space open: the far streets run on up to the stars
-    gl.uniform1f(gl.getUniformLocation(fogProg, 'uK'), fog.k * (0.8 - 0.55 * Math.min(1, space.active)));
-    const kk = gl.drawingBufferHeight / Math.max(1, (gl.canvas as HTMLCanvasElement).clientHeight || gl.drawingBufferHeight);
-    gl.uniform1f(gl.getUniformLocation(fogProg, 'uYH'), space.horizonY * kk);
-    gl.uniform1f(gl.getUniformLocation(fogProg, 'uSky'), Math.min(1, space.active * 1.5));
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.STENCIL_TEST);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  },
-};
+const fog = { k: 1 };
 let fogLast = 0;
 function updateFog(): void {
   if (!map || !car.pos) return;
   const now = performance.now();
   const dt = fogLast ? Math.min(0.1, (now - fogLast) / 1000) : 1 / 60;
   fogLast = now;
-  fog.k += ((car.studioMode ? 0 : 1) - fog.k) * (1 - Math.exp(-dt / 0.25));
-  const s = Math.min(16, Math.max(1, 2 ** (20.5 - map.getZoom())));
-  const b = map.getBearing();
-  const centre = map.getCenter().toArray() as LngLat;
-  const yNear = map.project(offset(centre, b, 260 * s) as any).y;
-  const yFar = map.project(offset(centre, b, 750 * s) as any).y;
+  // in a scene it goes (the scene's camera looks anywhere); zoomed far out too (a view from above
+  // has no distance to fade)
+  const want = car.studioMode || map.getZoom() < 16 ? 0 : 1;
+  fog.k += (want - fog.k) * (1 - Math.exp(-dt / 0.25));
   const hex = AMBIENT_LOOK[ambient ?? 'night'].bg;
-  fog.rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  fog.ok = Number.isFinite(yNear) && Number.isFinite(yFar) && yFar < yNear && yNear > 0;
-  fog.yFar = yFar; fog.yNear = yNear;
+  scene.fogRgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  scene.fogK = fog.k;
+  // lighter with space open: the far streets run on up to the stars
+  scene.fogMax = 0.85 - 0.4 * Math.min(1, space.active);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1001,7 +1141,7 @@ function setRoute(line: LngLat[], osrmSteps: any[]): void {
   (window as any).__routeLine = line; // DevTools / emulator drive tests
   // the corners rounded as a car drives them (not the routing's straight segments meeting at a
   // point): the line on the map, the car's track and the turn arrow all follow the same curve
-  line = roundCorners(line);
+  line = smoothRoute(roundCorners(line));
   route = new RouteLine(line);
   alongM = 0;
   car.setTrack(route);
@@ -1256,11 +1396,12 @@ async function setDestination(p: LngLat, label: string, housenumber?: string): P
     await tilesReady(1200);
     map.setLayoutProperty('astra-buildings', 'visibility', 'visible');
   }
-  await flyTo({ center: p, zoom: 18.2, pitch: 62, bearing: (map.getBearing() + 40) % 360, duration: 1000 });
+  await flyTo({ center: p, zoom: 17.6, pitch: 55, bearing: (map.getBearing() + 20) % 360, duration: 1000 });
   // the page repaints every frame, so 'idle' can be a long wait: at most a second for the building
   await tilesReady(1000);
   highlightBuilding(p, housenumber);
-  await flyTo({ center: p, zoom: 18.4, pitch: 66, bearing: (map.getBearing() + 68) % 360, duration: 2300 });
+  // a calm look at it: a slow quarter of a turn, no swoop
+  await easeCam({ center: p, zoom: 17.8, pitch: 58, bearing: (map.getBearing() + 28) % 360, duration: 1900 });
   } finally {
     setRoadNames(true);
   }
@@ -1350,8 +1491,9 @@ let destPulseAt = 0;
 function pulseDestination(now: number): void {
   if (!destFound || now - destPulseAt < 50) return;
   destPulseAt = now;
-  const on = 0.5 + 0.5 * Math.sin(now / 1000 * Math.PI * 2 * 0.9);
-  const c = Math.round(0x40 + on * (0xff - 0x40));
+  // a slow soft breath, not a flashing beacon
+  const on = 0.5 + 0.5 * Math.sin(now / 1000 * Math.PI * 2 * 0.45);
+  const c = Math.round(0x8c + on * (0xd8 - 0x8c));
   map.setPaintProperty('dest-building', 'fill-extrusion-color', `rgb(${c},${Math.round(c * 0.1)},${Math.round(c * 0.07)})`);
 }
 
@@ -1608,7 +1750,7 @@ async function flyToChase(ms: number): Promise<void> {
   // over from exactly the pose the flight ends in, so there is no second move after it
   const outK = frameKind === 'minimap' ? 0 : Math.min(1, Math.max(0, -zoomBias / 6));
   camZoom = frameKind === 'minimap' ? 18.3 - Math.min(1, car.speed / 30) * 0.6 : baseZoomTarget() + zoomBias;
-  camPitch = frameKind === 'minimap' ? prefs.pitch - 4 : (stopped ? prefs.pitch - 6 : prefs.pitch) * (1 - outK) + 30 * outK;
+  camPitch = frameKind === 'minimap' ? prefs.pitch - 4 : tiltFor(camZoom - zoomBias) * (1 - outK) + 30 * outK;
   camBearing = car.heading;
   const h = map.getContainer().clientHeight;
   flying = true;
